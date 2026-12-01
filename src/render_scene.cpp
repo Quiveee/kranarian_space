@@ -1,0 +1,432 @@
+#include "solar_system/render.h"
+#include "solar_system/pathfinding.h"
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+namespace solar {
+
+void DrawTextureCentered(SDL_Renderer* renderer, SDL_Texture* texture,
+                         int centerX, int centerY, int radius, double angleDegrees) {
+    if (texture == nullptr || radius <= 0) return;
+    SDL_Rect destination = {centerX - radius, centerY - radius, radius * 2, radius * 2};
+    SDL_RenderCopyEx(renderer, texture, nullptr, &destination, angleDegrees,
+                     nullptr, SDL_FLIP_NONE);
+}
+
+void DrawStarfield(SDL_Renderer* renderer, const std::vector<Star>& stars,
+                   int width, int height, double elapsedSeconds) {
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    for (const Star& star : stars) {
+        const double twinkle = 0.68 + 0.32 * std::sin(
+            elapsedSeconds * star.twinkleSpeed + star.phase);
+        const Uint8 alpha = static_cast<Uint8>(std::max(25.0, std::min(220.0,
+            220.0 * star.brightness * twinkle)));
+        SDL_SetRenderDrawColor(renderer, 176, 195, 231, alpha);
+        const int x = static_cast<int>(star.x * width);
+        const int y = static_cast<int>(star.y * height);
+        SDL_RenderDrawPoint(renderer, x, y);
+        if (star.size > 1) {
+            SDL_SetRenderDrawColor(renderer, 135, 164, 218, static_cast<Uint8>(alpha * 0.55));
+            SDL_RenderDrawPoint(renderer, x + 1, y);
+            SDL_RenderDrawPoint(renderer, x, y + 1);
+        }
+    }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
+
+
+// Rotate a point in the ship's local coordinate system. Its nose points up
+// when heading is zero; positive angles turn it clockwise on the screen.
+void DrawFilledPolygon(SDL_Renderer* renderer, const Point* points, int count,
+                       SDL_Color color) {
+    if (points == nullptr || count < 3) return;
+    int minY = points[0].y;
+    int maxY = points[0].y;
+    for (int i = 1; i < count; ++i) {
+        minY = std::min(minY, points[i].y);
+        maxY = std::max(maxY, points[i].y);
+    }
+    SetDrawColor(renderer, color);
+    double intersections[32];
+    for (int y = minY; y <= maxY; ++y) {
+        int intersectionCount = 0;
+        for (int i = 0; i < count && intersectionCount < 32; ++i) {
+            const Point& a = points[i];
+            const Point& b = points[(i + 1) % count];
+            if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) {
+                const double t = static_cast<double>(y - a.y) / (b.y - a.y);
+                intersections[intersectionCount++] = a.x + (b.x - a.x) * t;
+            }
+        }
+        if (intersectionCount >= 2) {
+            std::sort(intersections, intersections + intersectionCount);
+            SDL_RenderDrawLine(renderer,
+                static_cast<int>(std::ceil(intersections[0])), y,
+                static_cast<int>(std::floor(intersections[intersectionCount - 1])), y);
+        }
+    }
+}
+
+void DrawFilledQuad(SDL_Renderer* renderer, const Point corners[4], SDL_Color color) {
+    int minY = corners[0].y;
+    int maxY = corners[0].y;
+    for (int i = 1; i < 4; ++i) {
+        minY = std::min(minY, corners[i].y);
+        maxY = std::max(maxY, corners[i].y);
+    }
+
+    SetDrawColor(renderer, color);
+    for (int y = minY; y <= maxY; ++y) {
+        double intersections[4];
+        int count = 0;
+        for (int i = 0; i < 4; ++i) {
+            const Point& a = corners[i];
+            const Point& b = corners[(i + 1) % 4];
+            if ((a.y <= y && b.y > y) || (b.y <= y && a.y > y)) {
+                const double t = static_cast<double>(y - a.y) / (b.y - a.y);
+                intersections[count++] = a.x + (b.x - a.x) * t;
+            }
+        }
+        if (count >= 2) {
+            std::sort(intersections, intersections + count);
+            SDL_RenderDrawLine(renderer,
+                static_cast<int>(std::ceil(intersections[0])), y,
+                static_cast<int>(std::floor(intersections[count - 1])), y);
+        }
+    }
+}
+
+Point WorldToScreenPoint(const WorldPoint& world, int width, int height) {
+    const ProjectedPoint projected = ProjectWorldPrecise(
+        world.x, world.z, cameraYaw, cameraPitch, width / 2, height / 2, currentZoom);
+    return {static_cast<int>(std::lround(projected.x)),
+            static_cast<int>(std::lround(projected.y))};
+}
+
+Point World3ToScreenPoint(const WorldPoint3& world, int width, int height) {
+    const ProjectedPoint projected = ProjectWorld3DPrecise(
+        world, cameraYaw, cameraPitch, width / 2, height / 2, currentZoom);
+    return {static_cast<int>(std::lround(projected.x)),
+            static_cast<int>(std::lround(projected.y))};
+}
+
+void DrawShipTrail(SDL_Renderer* renderer, const std::deque<TrailPoint>& trail,
+                   int width, int height) {
+    if (trail.size() < 2) return;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    for (size_t i = 1; i < trail.size(); ++i) {
+        const TrailPoint& a = trail[i - 1];
+        const TrailPoint& b = trail[i];
+        const double fade = std::min(a.life / a.maxLife, b.life / b.maxLife);
+        if (fade <= 0.0) continue;
+        const Uint8 alpha = static_cast<Uint8>(std::max(0.0, std::min(190.0, 190.0 * fade)));
+        SDL_SetRenderDrawColor(renderer, 70, 183, 255, alpha);
+        const Point pa = WorldToScreenPoint({a.x, a.z}, width, height);
+        const Point pb = WorldToScreenPoint({b.x, b.z}, width, height);
+        SDL_RenderDrawLine(renderer, pa.x, pa.y, pb.x, pb.y);
+        SDL_RenderDrawLine(renderer, pa.x + 1, pa.y, pb.x + 1, pb.y);
+        SDL_SetRenderDrawColor(renderer, 125, 220, 255,
+            static_cast<Uint8>(std::max(0.0, std::min(110.0, 110.0 * fade))));
+        SDL_RenderDrawLine(renderer, pa.x, pa.y + 1, pb.x, pb.y + 1);
+    }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
+
+void DrawWorldRoute(SDL_Renderer* renderer, const std::vector<WorldPoint>& route,
+                    int width, int height) {
+    if (route.size() < 2) return;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    const std::vector<WorldPoint> displayRoute = SmoothPathForDisplay(route, 2);
+    for (size_t i = 1; i < displayRoute.size(); ++i) {
+        const Point a = WorldToScreenPoint(displayRoute[i - 1], width, height);
+        const Point b = WorldToScreenPoint(displayRoute[i], width, height);
+        SDL_SetRenderDrawColor(renderer, 34, 132, 220, 85);
+        SDL_RenderDrawLine(renderer, a.x - 1, a.y - 1, b.x - 1, b.y - 1);
+        SDL_RenderDrawLine(renderer, a.x + 1, a.y + 1, b.x + 1, b.y + 1);
+        SDL_SetRenderDrawColor(renderer, 105, 218, 255, 205);
+        SDL_RenderDrawLine(renderer, a.x, a.y, b.x, b.y);
+    }
+    // Waypoint dots make it clear that the ship is following this route.
+    for (size_t i = routeWaypointIndex; i < route.size(); i += 3) {
+        const Point point = WorldToScreenPoint(route[i], width, height);
+        DrawFilledCircle(renderer, point.x, point.y, 2, {145, 226, 255, 220});
+    }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
+
+void DrawShipSolarOrbitGuide(SDL_Renderer* renderer, int width, int height) {
+    if (!orbitingDestination || shipOrbitRadius <= 0.0) return;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+
+    // Close moon-like orbit around the selected destination.
+    const WorldPoint localCenter = routePlanetIndex >= 0 && routePlanetIndex < DESTINATION_COUNT
+        ? DestinationOrbitCenter(routePlanetIndex) : WorldPoint{0.0, 0.0};
+    for (int i = 0; i < 120; ++i) {
+        const double a0 = 2.0 * PI * i / 120.0;
+        const double a1 = 2.0 * PI * (i + 1) / 120.0;
+        const Point a = WorldToScreenPoint({
+            localCenter.x + shipOrbitRadius * std::cos(a0),
+            localCenter.z + shipOrbitRadius * std::sin(a0)}, width, height);
+        const Point b = WorldToScreenPoint({
+            localCenter.x + shipOrbitRadius * std::cos(a1),
+            localCenter.z + shipOrbitRadius * std::sin(a1)}, width, height);
+        SDL_SetRenderDrawColor(renderer, 105, 220, 255, 135);
+        SDL_RenderDrawLine(renderer, a.x, a.y, b.x, b.y);
+    }
+
+    // A docked ship inherits its planet's orbit around the Sun. Highlight that
+    // larger path too; the long-lived world-space ship trail traces its motion.
+    const int parentPlanet = DestinationParentPlanet(routePlanetIndex);
+    if (parentPlanet >= 0 && parentPlanet < PLANET_COUNT) {
+        const double solarRadius = planets[parentPlanet].orbitRadius;
+        for (int i = 0; i < 144; ++i) {
+            const double a0 = 2.0 * PI * i / 144.0;
+            const double a1 = 2.0 * PI * (i + 1) / 144.0;
+            const Point a = WorldToScreenPoint(
+                {solarRadius * std::cos(a0), solarRadius * std::sin(a0)}, width, height);
+            const Point b = WorldToScreenPoint(
+                {solarRadius * std::cos(a1), solarRadius * std::sin(a1)}, width, height);
+            SDL_SetRenderDrawColor(renderer, 75, 205, 255, 70);
+            SDL_RenderDrawLine(renderer, a.x, a.y, b.x, b.y);
+        }
+    }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
+
+WorldPoint3 ShipLocalToWorld3D(double localX, double verticalY, double localLong,
+                                   double heading) {
+    const WorldPoint point = RotateShipWorldPoint(
+        localX, localLong, shipPosition, heading);
+    return {point.x, verticalY, point.z};
+}
+
+void DrawSpaceship(SDL_Renderer* renderer, SDL_Texture* glowTexture,
+                   const ObjModel& model, SDL_Texture* shipTexture,
+                   int width, int height, double heading, double elapsedSeconds) {
+    const ProjectedPoint shipProjected = ProjectWorldPrecise(
+        shipPosition.x, shipPosition.z, cameraYaw, cameraPitch,
+        width / 2, height / 2, currentZoom);
+    const int centerX = static_cast<int>(std::lround(shipProjected.x));
+    const int centerY = static_cast<int>(std::lround(shipProjected.y));
+    const double perspective = PerspectiveFactor(shipProjected.depth);
+    const int glowRadius = std::max(2, static_cast<int>(9.0 * currentZoom * perspective));
+
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    DrawTextureCentered(renderer, glowTexture, centerX, centerY, glowRadius);
+
+    // The ship hull, wings, cockpit, cannon and rear nozzle are loaded from
+    // mods/{custom,default}/models/ship.obj. Local -Z is the ship's nose.
+    DrawObjModel(renderer, model, shipTexture,
+        {shipPosition.x, 0.40, shipPosition.z}, 1.0, 0.0, heading, true,
+        -shipPosition.x, 1.0, -shipPosition.z, false, width, height);
+
+    // Animated exhaust remains a procedural effect, independent of the model.
+    const double rear = 2.10;
+    const double flicker = 0.5 + 0.5 * std::sin(elapsedSeconds * 23.0) *
+                                      std::sin(elapsedSeconds * 8.3 + 0.7);
+    const double flameLength = 2.5 + flicker * 1.9;
+    const double sidePulse = 0.82 + 0.18 * std::sin(elapsedSeconds * 31.0);
+    const Point flameOuter[3] = {
+        World3ToScreenPoint(ShipLocalToWorld3D(-0.62, 0.18, rear + 0.05, heading), width, height),
+        World3ToScreenPoint(ShipLocalToWorld3D( 0.62, 0.18, rear + 0.05, heading), width, height),
+        World3ToScreenPoint(ShipLocalToWorld3D(0.0, 0.12, rear + flameLength, heading), width, height)
+    };
+    const Point flameInner[3] = {
+        World3ToScreenPoint(ShipLocalToWorld3D(-0.30, 0.22, rear + 0.06, heading), width, height),
+        World3ToScreenPoint(ShipLocalToWorld3D( 0.30, 0.22, rear + 0.06, heading), width, height),
+        World3ToScreenPoint(ShipLocalToWorld3D(0.0, 0.12, rear + flameLength * 0.72, heading), width, height)
+    };
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD);
+    DrawTextureCentered(renderer, glowTexture, centerX, centerY,
+        std::max(2, static_cast<int>((6.0 + flicker * 4.0) * currentZoom * perspective)));
+    DrawFilledPolygon(renderer, flameOuter, 3,
+        {255, static_cast<Uint8>(112 + 48 * flicker), 35, 215});
+    DrawFilledPolygon(renderer, flameInner, 3,
+        {255, static_cast<Uint8>(205 + 35 * sidePulse), 125, 235});
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
+
+WorldPoint3 MeteorWorldPosition(const Meteor& meteor) {
+    return {meteor.radius * std::cos(meteor.angle), meteor.height,
+            meteor.radius * std::sin(meteor.angle)};
+}
+
+void DrawMeteor(SDL_Renderer* renderer, const Meteor& meteor, int width, int height) {
+    const WorldPoint3 center = MeteorWorldPosition(meteor);
+    Point polygon[6];
+    const double shape[6] = {0.92, 0.70, 1.0, 0.76, 0.88, 0.65};
+    for (int i = 0; i < 6; ++i) {
+        const double angle = meteor.spin + 2.0 * PI * i / 6.0;
+        const double size = meteor.size * shape[i];
+        const WorldPoint3 vertex = {
+            center.x + std::cos(angle) * size,
+            center.y + std::sin(angle * 1.7) * size * 0.38,
+            center.z + std::sin(angle) * size
+        };
+        polygon[i] = World3ToScreenPoint(vertex, width, height);
+    }
+    DrawFilledPolygon(renderer, polygon, 6, {69, 76, 91, 255});
+    SDL_SetRenderDrawColor(renderer, 123, 133, 151, 170);
+    for (int i = 0; i < 3; ++i) {
+        SDL_RenderDrawLine(renderer, polygon[i].x, polygon[i].y,
+                           polygon[(i + 1) % 6].x, polygon[(i + 1) % 6].y);
+    }
+}
+
+
+void DrawSaturnRings(SDL_Renderer* renderer, int width, int height) {
+    const WorldPoint center = PlanetWorldPosition(5);
+    const double ringBands[3][2] = {{20.0, 25.0}, {27.0, 32.0}, {34.0, 40.0}};
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    for (int band = 0; band < 3; ++band) {
+        const Uint8 alpha = static_cast<Uint8>(band == 1 ? 175 : 125);
+        SDL_SetRenderDrawColor(renderer,
+            band == 1 ? 218 : 187, band == 1 ? 194 : 158,
+            band == 1 ? 145 : 111, alpha);
+        for (int i = 0; i < 144; ++i) {
+            const double a0 = 2.0 * PI * i / 144.0;
+            const double a1 = 2.0 * PI * (i + 1) / 144.0;
+            const WorldPoint3 p0 = {center.x + std::cos(a0) * ringBands[band][1],
+                1.2 + std::sin(a0) * ringBands[band][1] * 0.045,
+                center.z + std::sin(a0) * ringBands[band][1]};
+            const WorldPoint3 p1 = {center.x + std::cos(a1) * ringBands[band][1],
+                1.2 + std::sin(a1) * ringBands[band][1] * 0.045,
+                center.z + std::sin(a1) * ringBands[band][1]};
+            const Point a = World3ToScreenPoint(p0, width, height);
+            const Point b = World3ToScreenPoint(p1, width, height);
+            SDL_RenderDrawLine(renderer, a.x, a.y, b.x, b.y);
+        }
+        SDL_SetRenderDrawColor(renderer, 91, 77, 64, static_cast<Uint8>(alpha * 0.65));
+        for (int i = 0; i < 144; ++i) {
+            const double a0 = 2.0 * PI * i / 144.0;
+            const double a1 = 2.0 * PI * (i + 1) / 144.0;
+            const Point a = World3ToScreenPoint({center.x + std::cos(a0) * ringBands[band][0],
+                1.2 + std::sin(a0) * ringBands[band][0] * 0.045,
+                center.z + std::sin(a0) * ringBands[band][0]}, width, height);
+            const Point b = World3ToScreenPoint({center.x + std::cos(a1) * ringBands[band][0],
+                1.2 + std::sin(a1) * ringBands[band][0] * 0.045,
+                center.z + std::sin(a1) * ringBands[band][0]}, width, height);
+            SDL_RenderDrawLine(renderer, a.x, a.y, b.x, b.y);
+        }
+    }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
+
+void DrawEnemyShip(SDL_Renderer* renderer, const EnemyShip& enemy,
+                   const ObjModel& model, SDL_Texture* texture,
+                   int width, int height) {
+    if (!enemy.active) return;
+    DrawObjModel(renderer, model, texture,
+        {enemy.position.x, 0.28, enemy.position.z}, 1.0, 0.0,
+        enemy.heading, true, -enemy.position.x, 0.9, -enemy.position.z,
+        false, width, height);
+}
+
+void DrawLaserProjectiles(SDL_Renderer* renderer,
+                          const std::vector<Projectile>& playerProjectiles,
+                          const std::vector<Projectile>& enemyProjectiles,
+                          int width, int height) {
+    const auto drawOne = [renderer, width, height](const Projectile& projectile) {
+        const double speed = std::sqrt(projectile.velocity.x * projectile.velocity.x +
+                                       projectile.velocity.z * projectile.velocity.z);
+        if (speed < 1e-6) return;
+        const double dirX = projectile.velocity.x / speed;
+        const double dirZ = projectile.velocity.z / speed;
+        const double boltLength = 17.0;
+        const WorldPoint tailWorld = {projectile.position.x - dirX * boltLength,
+                                      projectile.position.z - dirZ * boltLength};
+        const Point head = WorldToScreenPoint(projectile.position, width, height);
+        const Point tail = WorldToScreenPoint(tailWorld, width, height);
+        const double dx = static_cast<double>(head.x - tail.x);
+        const double dy = static_cast<double>(head.y - tail.y);
+        const double screenLength = std::max(1.0, std::sqrt(dx * dx + dy * dy));
+        const double nx = -dy / screenLength;
+        const double ny = dx / screenLength;
+        const Uint8 fade = static_cast<Uint8>(255.0 * Clamp01(projectile.life / projectile.maxLife));
+        const SDL_Color color = projectile.color;
+
+        // Outer additive halo followed by a narrow hot core. Both quads are
+        // aligned to the projected velocity, so they remain laser-like at any
+        // camera yaw/zoom instead of appearing as round glowing particles.
+        SDL_Vertex vertices[12];
+        const auto setVertex = [](SDL_Vertex& v, double x, double y, SDL_Color c) {
+            v.position.x = static_cast<float>(x);
+            v.position.y = static_cast<float>(y);
+            v.color = c;
+            v.tex_coord.x = 0.0f;
+            v.tex_coord.y = 0.0f;
+        };
+        const auto quad = [&](int offset, double halfWidth, SDL_Color c0, SDL_Color c1) {
+            const double ax = tail.x + nx * halfWidth;
+            const double ay = tail.y + ny * halfWidth;
+            const double bx = head.x + nx * halfWidth;
+            const double by = head.y + ny * halfWidth;
+            const double cx = head.x - nx * halfWidth;
+            const double cy = head.y - ny * halfWidth;
+            const double ex = tail.x - nx * halfWidth;
+            const double ey = tail.y - ny * halfWidth;
+            setVertex(vertices[offset + 0], ax, ay, c0);
+            setVertex(vertices[offset + 1], bx, by, c1);
+            setVertex(vertices[offset + 2], cx, cy, c1);
+            setVertex(vertices[offset + 3], ax, ay, c0);
+            setVertex(vertices[offset + 4], cx, cy, c1);
+            setVertex(vertices[offset + 5], ex, ey, c0);
+        };
+        SDL_Color halo = color;
+        halo.a = static_cast<Uint8>(70 * fade / 255);
+        SDL_Color core = color;
+        core.a = fade;
+        SDL_Color hot = {245, 252, 255, fade};
+        quad(0, 4.4 * std::max(0.5, currentZoom), halo, core);
+        quad(6, 1.2 * std::max(0.5, currentZoom), core, hot);
+        SDL_RenderGeometry(renderer, nullptr, vertices, 12, nullptr, 0);
+    };
+
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD);
+    for (const Projectile& projectile : playerProjectiles) drawOne(projectile);
+    for (const Projectile& projectile : enemyProjectiles) drawOne(projectile);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
+
+void DrawWorldArrivalEffects(SDL_Renderer* renderer,
+                             const std::vector<ArrivalEffect>& effects,
+                             int width, int height) {
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    for (const ArrivalEffect& effect : effects) {
+        const double progress = 1.0 - Clamp01(effect.life / effect.maxLife);
+        const double radius = effect.baseRadius + progress * 34.0;
+        const Uint8 alpha = static_cast<Uint8>(220.0 * (1.0 - progress));
+        for (int i = 0; i < 72; ++i) {
+            const double a0 = 2.0 * PI * i / 72.0;
+            const double a1 = 2.0 * PI * (i + 1) / 72.0;
+            const Point a = WorldToScreenPoint(
+                {effect.x + std::cos(a0) * radius,
+                 effect.z + std::sin(a0) * radius}, width, height);
+            const Point b = WorldToScreenPoint(
+                {effect.x + std::cos(a1) * radius,
+                 effect.z + std::sin(a1) * radius}, width, height);
+            SDL_SetRenderDrawColor(renderer, 112, 222, 255, alpha);
+            SDL_RenderDrawLine(renderer, a.x, a.y, b.x, b.y);
+        }
+    }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
+
+void DrawWorldParticles(SDL_Renderer* renderer, const std::vector<Particle>& particles,
+                        int width, int height) {
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    for (const Particle& particle : particles) {
+        const double fade = Clamp01(particle.life / particle.maxLife);
+        SDL_Color color = particle.color;
+        color.a = static_cast<Uint8>(255.0 * fade);
+        const Point position = WorldToScreenPoint({particle.x, particle.z}, width, height);
+        DrawFilledCircle(renderer, position.x, position.y,
+            std::max(1, static_cast<int>(particle.size * (0.55 + fade * 0.45) * currentZoom)),
+            color);
+    }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
+
+
+} // namespace solar

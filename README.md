@@ -1,0 +1,200 @@
+# Portable Solar System — v9.5
+
+Cross-platform C++11 / SDL2 solar-system exploration game, with a modular source tree.
+
+## v9.5 changes
+
+### Single-header libraries in `third_party/`
+
+- `stb_image.h` decodes PNG/JPG/JPEG mod textures.
+- `tiny_obj_loader.h` loads external Wavefront OBJ models.
+- `miniaudio.h` plays optional music and exploration/engine sound effects.
+- All three `*_IMPLEMENTATION` macros are defined only in `third_party/libs_impl.cpp`.
+
+Download the official upstream files from the project root with these exact commands:
+
+```bash
+mkdir -p third_party
+wget -O third_party/stb_image.h https://raw.githubusercontent.com/nothings/stb/master/stb_image.h
+wget -O third_party/tiny_obj_loader.h https://raw.githubusercontent.com/tinyobjloader/tinyobjloader/release/tiny_obj_loader.h
+wget -O third_party/miniaudio.h https://raw.githubusercontent.com/mackron/miniaudio/master/miniaudio.h
+```
+
+Or run `bash third_party/download_deps.sh`.
+
+SDL2 and SDL2_ttf remain the existing window, renderer, input and font dependencies.
+SDL2_image has been removed; no extra image, OBJ or audio development package is needed.
+
+### Contextual camera
+
+- During travel, the camera smoothly follows behind and above the ship.
+- When the ship arrives in orbit, the camera target switches to the destination planet or
+  star; left-drag freely orbits the view around that body.
+- When stationary, selecting a planet, moon or Sun focuses the camera on the relevant body
+  (moon views are centered on the parent planet).
+- `C` recenters the active camera target. The camera has no separate free-flight mode.
+
+## Existing game systems
+
+- Eight planets, nine moons, Saturn rings, a Sun and a meteor/asteroid belt.
+- Planet visits award +1 point, Sun visits +3 and first-time moon scans +1.
+- A moon is scanned for five continuous seconds while the ship orbits the parent planet's
+  outer moon-safe ring.
+- The Cosmic Journal logs discoveries and prevents duplicate rewards.
+- Three enemy ships patrol near the meteor belt, detect and pursue the player, and respawn
+  after a random 15–30 second delay.
+- Existing navigation, combat, score, save, diagnostics, menu and mod systems are retained.
+
+## Project layout
+
+```text
+.
+├── CMakeLists.txt
+├── README.md
+├── third_party/
+│   ├── download_deps.sh
+│   ├── README.md
+│   └── libs_impl.cpp
+├── assets/audio/
+│   ├── music/ambient.wav
+│   └── sfx/{discovery,scan,impact,boost}.wav
+├── mods/
+│   ├── default/models/
+│   ├── default/textures/
+│   └── custom/
+├── include/solar_system/
+└── src/
+```
+
+## Dependencies
+
+- C++11 compiler
+- CMake 3.16 or newer (optional for raw `g++` build)
+- The three upstream headers in `third_party/`
+- SDL2 2.0.18 or newer (`SDL_RenderGeometry` is used)
+- SDL2_ttf
+- DejaVu Sans or another supported system font
+
+SDL2 and SDL2_ttf are still external dependencies from the existing project. The new
+single-header libraries replace SDL2_image and the previous SDL-based audio loader.
+
+### Linux Mint / Ubuntu
+
+Install the existing SDL window/font development libraries:
+
+```bash
+sudo apt update
+sudo apt install build-essential cmake libsdl2-dev libsdl2-ttf-dev fonts-dejavu-core
+```
+
+Download the single-header dependencies:
+
+```bash
+mkdir -p third_party
+wget -O third_party/stb_image.h https://raw.githubusercontent.com/nothings/stb/master/stb_image.h
+wget -O third_party/tiny_obj_loader.h https://raw.githubusercontent.com/tinyobjloader/tinyobjloader/release/tiny_obj_loader.h
+wget -O third_party/miniaudio.h https://raw.githubusercontent.com/mackron/miniaudio/master/miniaudio.h
+```
+
+### CMake build
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+./build/solar_system
+```
+
+### Raw g++ build (Linux)
+
+```bash
+mkdir -p build
+g++ -std=c++11 -O2 -Wall -Wextra -Wpedantic -DSDL_MAIN_HANDLED \
+  -Iinclude -Ithird_party $(sdl2-config --cflags) \
+  src/*.cpp third_party/libs_impl.cpp \
+  -o build/solar_system \
+  $(sdl2-config --libs) -lSDL2_ttf -lpthread -ldl -lm
+```
+
+`-lpthread -ldl -lm` are the requested miniaudio Linux link libraries. CMake supplies the
+same dependencies automatically.
+
+### Windows
+
+Install Visual Studio 2022 with the C++ workload, CMake, SDL2 and SDL2_ttf. Download the
+headers in PowerShell:
+
+```powershell
+New-Item -ItemType Directory -Force third_party
+Invoke-WebRequest https://raw.githubusercontent.com/nothings/stb/master/stb_image.h -OutFile third_party/stb_image.h
+Invoke-WebRequest https://raw.githubusercontent.com/tinyobjloader/tinyobjloader/release/tiny_obj_loader.h -OutFile third_party/tiny_obj_loader.h
+Invoke-WebRequest https://raw.githubusercontent.com/mackron/miniaudio/master/miniaudio.h -OutFile third_party/miniaudio.h
+```
+
+Then configure/build with your SDL2 CMake package paths available:
+
+```powershell
+cmake -S . -B build
+cmake --build build --config Release
+```
+
+### Mods: models and textures
+
+The existing runtime searches `mods/custom/` before `mods/default/`. Put same-named files
+in custom folders to override defaults without recompiling:
+
+- `mods/custom/models/ship.obj`, `enemy.obj`, or `sphere.obj`
+- `mods/custom/textures/earth.png` (PNG/JPG/JPEG supported)
+
+OBJ meshes use standard vertices, optional normals and UVs. Sphere models should be centered
+at the origin, radius 1, with equirectangular UVs. Ship/enemy noses point along local `-Z`.
+
+## Optional audio files
+
+Add these files yourself; none are bundled:
+
+| Path | Purpose |
+|---|---|
+| `assets/audio/music/ambient.wav` | Looping background music |
+| `assets/audio/sfx/discovery.wav` | First celestial-object visit |
+| `assets/audio/sfx/scan.wav` | Completed moon scan |
+| `assets/audio/sfx/impact.wav` | Celestial-body collision |
+| `assets/audio/sfx/boost.wav` | Engine boost activation |
+
+Recommended WAV: PCM, 16-bit, 44.1 kHz, stereo. Music and SFX volume settings persist in
+the per-user application data folder. Audio is optional; missing files leave the game silent.
+
+## Controls
+
+| Input | Action |
+|---|---|
+| Left-drag | Orbit camera around current ship/body target |
+| Mouse wheel | Zoom |
+| Click planet / Sun | Plot a safe route and navigate |
+| Zoom in, then click a moon | Navigate to parent planet's outer ring and scan |
+| Click enemy | Select target |
+| `F` | Existing in-game action |
+| Right mouse + move | Manually steer ship |
+| `T` | Toggle 0.06x slow motion |
+| `B` | 8x boost for 1.35 seconds; 10-second cooldown |
+| `C` | Recenter the active camera target |
+| `P` | Toggle autopilot |
+| `J` | Cosmic Journal |
+| `H` | Flight manual |
+| `O` | Toggle planetary/lunar orbital motion |
+| `Space` | Pause |
+| `R` | Repair and respawn ship |
+| `Esc` | Close overlay, return to pause menu or quit from title screen |
+
+## Save data and diagnostics
+
+Progress saves score, coins, discovery flags and Journal entries in SDL's per-user data
+folder. Ship/camera position is reset on load. Every 30 seconds diagnostics append a summary
+to `diagnostics.log` and autosave progression.
+
+## Verification notes
+
+The source and build configuration use a single implementation TU for the three single-header
+libraries. The archive preparation environment has no GitHub network access and no SDL2
+headers/libraries, so the upstream header files could not be downloaded or linked here. The
+archive includes the exact `wget` commands and helper script, not placeholder library files.
+Run the download script before configuring CMake. SDL2 and SDL2_ttf remain required.

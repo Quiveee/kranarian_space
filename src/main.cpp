@@ -1,0 +1,482 @@
+#include "solar_system/solar_system.h"
+#include "solar_system/diagnostics.h"
+#include "solar_system/mod_assets.h"
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <string>
+
+using namespace solar;
+
+int main(int, char**) {
+    SDL_SetMainReady();
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_TIMER) != 0) {
+        std::cerr << "SDL initialization failed: " << SDL_GetError() << '\n';
+        return 1;
+    }
+
+    const PlatformKind platform = DetectPlatform();
+    SDL_Window* window = SDL_CreateWindow("3D Solar System",
+        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1000, 800,
+        SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    if (window == nullptr) {
+        std::cerr << "Window creation failed: " << SDL_GetError() << '\n';
+        SDL_Quit();
+        return 1;
+    }
+
+    SDL_Renderer* renderer = CreatePlatformRenderer(window, platform);
+    if (renderer == nullptr) {
+        std::cerr << "Could not create a graphics renderer: " << SDL_GetError() << '\n';
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+
+    // PNG/JPEG mod textures are decoded by stb_image.
+
+    RenderAssets renderAssets;
+    InitializeRenderAssets(renderer, renderAssets);
+    InitializeEnemyShips();
+    InitializeAudio(); // Optional. The game runs silently if no WAV files are present.
+    SetAudioVolumes(musicVolume, sfxVolume);
+    PlayMusic();
+    LoadGame(); // Loads progression only; the player ship always starts at its spawn point.
+    showHelp = false;
+    showJournal = false;
+    screenState = ScreenState::MainMenu;
+    isPaused = true;
+
+    SDL_RendererInfo rendererInfo;
+    SDL_zero(rendererInfo);
+    SDL_GetRendererInfo(renderer, &rendererInfo);
+    const std::string rendererName = rendererInfo.name != nullptr
+        ? rendererInfo.name : "unknown renderer";
+    const std::string windowTitle = std::string("3D Solar System - ") +
+        PlatformName(platform) + " / " + rendererName;
+    SDL_SetWindowTitle(window, windowTitle.c_str());
+    std::cout << "Detected platform: " << PlatformName(platform) << '\n'
+              << "Graphics renderer: " << rendererName << '\n';
+
+    if (TTF_Init() != 0) {
+        std::cerr << "SDL_ttf initialization failed: " << TTF_GetError() << '\n';
+        ShutdownAudio();
+        DestroyRenderAssets(renderAssets);
+        SDL_DestroyRenderer(renderer);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+
+    TTF_Font* font = nullptr;
+    if (!OpenSystemFont(&font, platform)) {
+        std::cerr << "No supported system font was found. Install DejaVu Sans or "
+                     "Liberation Sans on Linux, or use a standard Windows font.\n";
+        TTF_Quit();
+        ShutdownAudio();
+        DestroyRenderAssets(renderAssets);
+        SDL_DestroyRenderer(renderer);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+
+    TextCache focusCache, controlsCache, pauseCache, shipControlsCache;
+    TextCache statusCache, routeCache, scanCache, healthCache, scoreCache;
+    TextCache helpCaches[12];
+    TextCache planetNameCaches[PLANET_COUNT + 1];
+    TextCache moonNameCaches[MOON_COUNT];
+    TextCache journalCaches[JOURNAL_CACHE_COUNT];
+
+    bool running = true;
+    Uint64 previousCounter = SDL_GetPerformanceCounter();
+    const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
+    double elapsedSeconds = 0.0;
+    double diagnosticsElapsed = 0.0;
+
+    while (running) {
+        SDL_Event event;
+        while (SDL_PollEvent(&event)) {
+            switch (event.type) {
+                case SDL_QUIT:
+                    running = false;
+                    break;
+
+                case SDL_KEYDOWN:
+                    if (event.key.repeat != 0) break;
+                    if (event.key.keysym.sym == SDLK_ESCAPE) {
+                        if (screenState == ScreenState::Settings) {
+                            CloseMenuScreen();
+                        } else if (screenState == ScreenState::MainMenu) {
+                            running = false;
+                        } else if (screenState == ScreenState::Paused) {
+                            screenState = ScreenState::Playing;
+                            isPaused = false;
+                        } else if (showHelp || showJournal) {
+                            showHelp = false;
+                            showJournal = false;
+                        } else {
+                            screenState = ScreenState::Paused;
+                            isPaused = true;
+                            isDragging = false;
+                            isGuidingShip = false;
+                            SDL_CaptureMouse(SDL_FALSE);
+                        }
+                        break;
+                    }
+                    if (screenState != ScreenState::Playing) break;
+
+                    if (event.key.keysym.sym == SDLK_SPACE) {
+                        screenState = ScreenState::Paused;
+                        isPaused = true;
+                        isDragging = false;
+                        isGuidingShip = false;
+                        SDL_CaptureMouse(SDL_FALSE);
+                    } else if (event.key.keysym.sym == SDLK_c) {
+                        cameraPitch = 0.42;
+                        cameraShipYawOffset = 0.0;
+                        cameraYaw = cameraFollowShip ? (PI * 0.5 - shipHeading) : 0.5;
+                        routeStatus = "Camera view recentered";
+                    } else if (event.key.keysym.sym == SDLK_b) {
+                        ActivateShipBoost();
+                    } else if (event.key.keysym.sym == SDLK_f) {
+                        FirePlayerWeapon();
+                    } else if (event.key.keysym.sym == SDLK_t) {
+                        slowTimeEnabled = !slowTimeEnabled;
+                    } else if (event.key.keysym.sym == SDLK_o) {
+                        orbitMotionEnabled = !orbitMotionEnabled;
+                    } else if (event.key.keysym.sym == SDLK_p) {
+                        RequestAutopilot();
+                    } else if (event.key.keysym.sym == SDLK_r) {
+                        RepairShip();
+                    } else if (event.key.keysym.sym == SDLK_h) {
+                        showHelp = !showHelp;
+                        if (showHelp) showJournal = false;
+                    } else if (event.key.keysym.sym == SDLK_j) {
+                        showJournal = !showJournal;
+                        if (showJournal) showHelp = false;
+                    }
+                    break;
+
+                case SDL_MOUSEWHEEL: {
+                    if (screenState != ScreenState::Playing) break;
+                    int wheelY = event.wheel.y;
+                    if (event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) wheelY = -wheelY;
+                    if (wheelY > 0) targetZoom *= std::pow(1.15, wheelY);
+                    else if (wheelY < 0) targetZoom /= std::pow(1.15, -wheelY);
+                    targetZoom = std::max(0.22, std::min(6.0, targetZoom));
+                    break;
+                }
+
+                case SDL_MOUSEBUTTONDOWN:
+                    if (event.button.button == SDL_BUTTON_LEFT) {
+                        Point mouse;
+                        ConvertWindowToRenderCoordinates(window, renderer,
+                            event.button.x, event.button.y, mouse.x, mouse.y);
+                        int renderW = 1, renderH = 1;
+                        SDL_GetRendererOutputSize(renderer, &renderW, &renderH);
+                        if (screenState != ScreenState::Playing) {
+                            HandleMenuClick(mouse.x, mouse.y, renderW, renderH);
+                        } else {
+                            isDragging = true;
+                            didDrag = false;
+                            mouseDownPos = mouse;
+                            lastMousePos = mouseDownPos;
+                            SDL_CaptureMouse(SDL_TRUE);
+                        }
+                    } else if (event.button.button == SDL_BUTTON_RIGHT &&
+                               screenState == ScreenState::Playing) {
+                        SelectEnemyTarget(-1); // Manual flight releases any combat lock.
+                        focusedPlanet = -1;
+                        targetZoom = std::max(targetZoom, 2.8);
+                        focusOffsetX = shipPosition.x;
+                        focusOffsetY = 0.0;
+                        focusOffsetZ = shipPosition.z;
+                        isGuidingShip = true;
+                        autopilotEnabled = false;
+                        orbitingDestination = false;
+                        routeWaypoints.clear();
+                        selectedDestinationIndex = -2;
+                        routePlanetIndex = -2;
+                        Point mouseScreen;
+                        ConvertWindowToRenderCoordinates(window, renderer,
+                            event.button.x, event.button.y, mouseScreen.x, mouseScreen.y);
+                        int renderW = 1, renderH = 1;
+                        SDL_GetRendererOutputSize(renderer, &renderW, &renderH);
+                        shipTarget = ScreenToWorldPlane(mouseScreen.x, mouseScreen.y,
+                                                        renderW, renderH, currentZoom);
+                        routeStatus = slowTimeEnabled
+                            ? "Manual flight: right-drag to steer"
+                            : "Press T to enable slow motion before steering";
+                        SDL_CaptureMouse(SDL_TRUE);
+                    }
+                    break;
+
+                case SDL_MOUSEMOTION:
+                    {
+                        int renderX = event.motion.x;
+                        int renderY = event.motion.y;
+                        ConvertWindowToRenderCoordinates(window, renderer,
+                            event.motion.x, event.motion.y, renderX, renderY);
+                        int renderW = 1, renderH = 1;
+                        SDL_GetRendererOutputSize(renderer, &renderW, &renderH);
+                        HandleMenuMouseMove(renderX, renderY, renderW);
+                    }
+                    if (screenState != ScreenState::Playing) break;
+                    if (isDragging) {
+                        Point mouse;
+                        ConvertWindowToRenderCoordinates(window, renderer,
+                            event.motion.x, event.motion.y, mouse.x, mouse.y);
+                        const int dx = mouse.x - lastMousePos.x;
+                        const int dy = mouse.y - lastMousePos.y;
+                        if (std::abs(mouse.x - mouseDownPos.x) > 4 ||
+                            std::abs(mouse.y - mouseDownPos.y) > 4) didDrag = true;
+                        cameraYaw -= dx * 0.008;
+                        cameraPitch -= dy * 0.008;
+                        cameraYaw = std::fmod(cameraYaw, 2.0 * PI);
+                        cameraPitch = std::max(-1.48, std::min(1.48, cameraPitch));
+                        if (cameraFollowShip) cameraShipYawOffset -= dx * 0.008;
+                        lastMousePos = mouse;
+                    }
+                    if (isGuidingShip) {
+                        Point mouseScreen;
+                        ConvertWindowToRenderCoordinates(window, renderer,
+                            event.motion.x, event.motion.y, mouseScreen.x, mouseScreen.y);
+                        int renderW = 1, renderH = 1;
+                        SDL_GetRendererOutputSize(renderer, &renderW, &renderH);
+                        shipTarget = ScreenToWorldPlane(mouseScreen.x, mouseScreen.y,
+                                                        renderW, renderH, currentZoom);
+                    }
+                    break;
+
+                case SDL_MOUSEBUTTONUP:
+                    if (event.button.button == SDL_BUTTON_LEFT) {
+                        EndMenuMouseInteraction();
+                        if (isDragging) {
+                            isDragging = false;
+                            if (!isGuidingShip) SDL_CaptureMouse(SDL_FALSE);
+                            if (!didDrag && screenState == ScreenState::Playing) {
+                                int clickX = 0, clickY = 0;
+                                ConvertWindowToRenderCoordinates(window, renderer,
+                                    event.button.x, event.button.y, clickX, clickY);
+                                int renderW = 1, renderH = 1;
+                                SDL_GetRendererOutputSize(renderer, &renderW, &renderH);
+                                HandleClick(clickX, clickY, renderW, renderH);
+                            }
+                        }
+                    } else if (event.button.button == SDL_BUTTON_RIGHT && isGuidingShip) {
+                        isGuidingShip = false;
+                        if (!isDragging) SDL_CaptureMouse(SDL_FALSE);
+                    }
+                    break;
+
+                case SDL_WINDOWEVENT:
+                    if (event.window.event == SDL_WINDOWEVENT_CLOSE) running = false;
+                    if (event.window.event == SDL_WINDOWEVENT_LEAVE) {
+                        HandleMenuMouseMove(-1, -1, 1);
+                    }
+                    if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                        isDragging = false;
+                        isGuidingShip = false;
+                        SDL_CaptureMouse(SDL_FALSE);
+                    }
+                    break;
+
+                default:
+                    break;
+            }
+        }
+
+        const Uint64 currentCounter = SDL_GetPerformanceCounter();
+        double deltaSeconds = static_cast<double>(currentCounter - previousCounter) / frequency;
+        previousCounter = currentCounter;
+        deltaSeconds = std::max(0.0, std::min(0.1, deltaSeconds));
+        elapsedSeconds += deltaSeconds;
+
+        const bool gameRunning = screenState == ScreenState::Playing && !isPaused;
+        if (hasActiveSession) {
+            diagnosticsElapsed += deltaSeconds;
+            if (diagnosticsElapsed >= 30.0) {
+                diagnosticsElapsed = 0.0;
+                std::string diagnosticReport;
+                const bool healthy = RunRuntimeDiagnostics(diagnosticReport);
+                const bool saved = SaveGame();
+                routeStatus = diagnosticReport + (saved ? " | autosaved" : " | autosave failed");
+                if (!healthy) std::cerr << diagnosticReport << '\n';
+            }
+        }
+        const double timeScale = slowTimeEnabled ? 0.06 : 1.0;
+        const double simulationDelta = deltaSeconds * timeScale;
+        if (gameRunning) {
+            sunRotationAngle = std::fmod(sunRotationAngle + 0.035 * simulationDelta, 2.0 * PI);
+            for (Meteor& meteor : renderAssets.meteors) {
+                meteor.angle += meteor.orbitSpeed * simulationDelta;
+                meteor.spin += (0.05 + meteor.orbitSpeed) * simulationDelta;
+            }
+            for (int i = 0; i < PLANET_COUNT; ++i) {
+                if (orbitMotionEnabled) {
+                    planets[i].angle = std::fmod(planets[i].angle + planets[i].speed * simulationDelta * 60.0, 2.0 * PI);
+                }
+                planets[i].rotationAngle = std::fmod(planets[i].rotationAngle +
+                    planets[i].rotationSpeed * simulationDelta * 60.0, 2.0 * PI);
+            }
+            for (int i = 0; i < MOON_COUNT; ++i) {
+                if (orbitMotionEnabled) moons[i].angle = std::fmod(
+                    moons[i].angle + moons[i].speed * simulationDelta * 60.0, 2.0 * PI);
+                moons[i].rotationAngle = std::fmod(moons[i].rotationAngle +
+                    moons[i].rotationSpeed * simulationDelta * 60.0, 2.0 * PI);
+            }
+
+            UpdateEnemyShips(deltaSeconds, simulationDelta);
+            UpdateEnemyAim(deltaSeconds);
+            UpdateProjectiles(deltaSeconds, simulationDelta);
+            weaponCooldown = std::max(0.0, weaponCooldown - deltaSeconds);
+            UpdateShipBoost(deltaSeconds);
+            if (shipHealth > 0 && autopilotEnabled) UpdateAutopilotTarget(deltaSeconds);
+
+            if (slowTimeEnabled && shipHealth > 0) {
+                if (orbitingDestination) UpdateShipOrbit(simulationDelta);
+                const double dx = shipTarget.x - shipPosition.x;
+                const double dz = shipTarget.z - shipPosition.z;
+                const double distance = std::sqrt(dx * dx + dz * dz);
+                const double boostMultiplier = shipBoostTime > 0.0 ? SHIP_BOOST_MULTIPLIER : 1.0;
+                const double maxStep = SHIP_MOVE_SPEED * simulationDelta * boostMultiplier;
+                if (!orbitingDestination && distance > 0.001) {
+                    const WorldPoint positionBeforeMove = shipPosition;
+                    const double step = std::min(distance, maxStep);
+                    const double moveX = dx / distance * step;
+                    const double moveZ = dz / distance * step;
+                    const int substeps = std::max(1, static_cast<int>(std::ceil(step / 3.5)));
+                    const double subX = moveX / substeps;
+                    const double subZ = moveZ / substeps;
+                    const int healthBeforeMove = shipHealth;
+                    for (int sub = 0; sub < substeps; ++sub) {
+                        shipPosition.x += subX;
+                        shipPosition.z += subZ;
+                        CheckWorldCollisions();
+                        if (shipHealth < healthBeforeMove || shipHealth <= 0) break;
+                    }
+                    // Orient from the displacement that actually happened, not
+                    // merely the intended target vector. This keeps the nose
+                    // aligned after obstacle contacts and sharp waypoint changes.
+                    const double actualMoveX = shipPosition.x - positionBeforeMove.x;
+                    const double actualMoveZ = shipPosition.z - positionBeforeMove.z;
+                    if (actualMoveX * actualMoveX + actualMoveZ * actualMoveZ > 1e-8)
+                        shipHeading = std::atan2(actualMoveZ, actualMoveX);
+                }
+            }
+            if (orbitingDestination && IsMoonDestination(routePlanetIndex)) UpdateMoonScan(deltaSeconds);
+
+            if (shipTrail.empty()) shipTrail.push_back({shipPosition.x, shipPosition.z, 60.0, 60.0});
+            else {
+                const double tx = shipPosition.x - shipTrail.back().x;
+                const double tz = shipPosition.z - shipTrail.back().z;
+                // Slow-motion orbital steps can be only a few tenths of a
+                // world unit per frame. Sample densely enough to keep the
+                // curved orbit trail continuous instead of dotted.
+                if (tx * tx + tz * tz >= 0.12)
+                    shipTrail.push_back({shipPosition.x, shipPosition.z, 60.0, 60.0});
+            }
+            for (TrailPoint& point : shipTrail) point.life -= deltaSeconds;
+            while (!shipTrail.empty() && shipTrail.front().life <= 0.0) shipTrail.pop_front();
+            while (shipTrail.size() > 3000) shipTrail.pop_front();
+            for (Particle& particle : collisionParticles) {
+                particle.life -= deltaSeconds;
+                particle.x += particle.vx * deltaSeconds;
+                particle.z += particle.vz * deltaSeconds;
+                particle.vx *= std::exp(-1.35 * deltaSeconds);
+                particle.vz *= std::exp(-1.35 * deltaSeconds);
+            }
+            collisionParticles.erase(std::remove_if(collisionParticles.begin(), collisionParticles.end(),
+                [](const Particle& particle) { return particle.life <= 0.0; }), collisionParticles.end());
+            for (ArrivalEffect& effect : arrivalEffects) effect.life -= deltaSeconds;
+            arrivalEffects.erase(std::remove_if(arrivalEffects.begin(), arrivalEffects.end(),
+                [](const ArrivalEffect& effect) { return effect.life <= 0.0; }), arrivalEffects.end());
+        }
+
+        currentZoom += (targetZoom - currentZoom) * 0.12;
+        if (gameRunning) {
+            const double manualDx = shipTarget.x - shipPosition.x;
+            const double manualDz = shipTarget.z - shipPosition.z;
+            // A manually steered ship keeps travelling toward its last target
+            // after the right mouse button is released, so follow is based on
+            // residual movement rather than the button state.
+            const bool manualTravel = slowTimeEnabled && !orbitingDestination &&
+                (manualDx * manualDx + manualDz * manualDz > 4.0);
+            const bool autopilotTravel = slowTimeEnabled && autopilotEnabled &&
+                !orbitingDestination && shipHealth > 0;
+            const bool shouldFollowShip = !orbitingDestination && shipHealth > 0 &&
+                (manualTravel || autopilotTravel);
+
+            if (shouldFollowShip && !cameraFollowShip) {
+                // Enter travel mode from a clean rear chase-camera alignment.
+                // Left-drag can then add a temporary relative orbit offset.
+                cameraShipYawOffset = 0.0;
+            }
+            cameraFollowShip = shouldFollowShip;
+
+            double targetX = 0.0, targetY = 0.0, targetZ = 0.0;
+            if (cameraFollowShip) {
+                targetX = shipPosition.x;
+                targetZ = shipPosition.z;
+                const double desiredYaw = PI * 0.5 - shipHeading + cameraShipYawOffset;
+                double yawDelta = desiredYaw - cameraYaw;
+                while (yawDelta > PI) yawDelta -= 2.0 * PI;
+                while (yawDelta < -PI) yawDelta += 2.0 * PI;
+                cameraYaw += yawDelta * std::min(1.0, deltaSeconds * 4.0);
+                if (!isDragging)
+                    cameraPitch += (0.48 - cameraPitch) * std::min(1.0, deltaSeconds * 1.8);
+            } else if (orbitingDestination && routePlanetIndex >= -1) {
+                const WorldPoint body = DestinationOrbitCenter(routePlanetIndex);
+                targetX = body.x;
+                targetZ = body.z;
+            } else if (selectedDestinationIndex != -2) {
+                const WorldPoint body = DestinationOrbitCenter(selectedDestinationIndex);
+                targetX = body.x;
+                targetZ = body.z;
+            } else if (focusedPlanet >= 0 && focusedPlanet < PLANET_COUNT) {
+                const WorldPoint body = PlanetWorldPosition(focusedPlanet);
+                targetX = body.x;
+                targetZ = body.z;
+            }
+
+            const double followEase = cameraFollowShip ? 0.24 : 0.15;
+            focusOffsetX += (targetX - focusOffsetX) * followEase;
+            focusOffsetY += (targetY - focusOffsetY) * followEase;
+            focusOffsetZ += (targetZ - focusOffsetZ) * followEase;
+        }
+
+        int width = 0, height = 0;
+        SDL_GetRendererOutputSize(renderer, &width, &height);
+        if (width > 0 && height > 0) {
+            UpdatePlanetScreenPositions(width, height);
+            if (gameRunning) CheckWorldCollisions();
+            RenderScene(renderer, font, focusCache, controlsCache, pauseCache,
+                shipControlsCache, statusCache, routeCache, scanCache, healthCache, scoreCache,
+                helpCaches, planetNameCaches, moonNameCaches, journalCaches,
+                renderAssets, shipTrail, width, height, elapsedSeconds);
+            DrawGameMenu(renderer, font, width, height);
+            SDL_RenderPresent(renderer);
+        }
+    }
+
+    if (hasActiveSession) SaveGame();
+    DestroyTextCache(focusCache); DestroyTextCache(controlsCache);
+    DestroyTextCache(pauseCache); DestroyTextCache(shipControlsCache);
+    DestroyTextCache(statusCache); DestroyTextCache(routeCache); DestroyTextCache(scanCache);
+    DestroyTextCache(healthCache); DestroyTextCache(scoreCache);
+    for (int i = 0; i < 12; ++i) DestroyTextCache(helpCaches[i]);
+    for (int i = 0; i < PLANET_COUNT + 1; ++i) DestroyTextCache(planetNameCaches[i]);
+    for (int i = 0; i < MOON_COUNT; ++i) DestroyTextCache(moonNameCaches[i]);
+    for (int i = 0; i < JOURNAL_CACHE_COUNT; ++i) DestroyTextCache(journalCaches[i]);
+    DestroyMenuCaches();
+    TTF_CloseFont(font);
+    TTF_Quit();
+    ShutdownAudio();
+    DestroyRenderAssets(renderAssets);
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
+}

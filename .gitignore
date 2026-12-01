@@ -1,0 +1,11 @@
+/build/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+Makefile
+solar_system_save.dat
+solar_system_audio.cfg
+
+.idea/
+cmake-build-*/.idea/
+cmake-build-*/
