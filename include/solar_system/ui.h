@@ -29,5 +29,13 @@ void HandleMenuMouseMove(int x, int y, int width);
 void EndMenuMouseInteraction();
 void CloseMenuScreen();
 void DestroyMenuCaches();
+// System selector (main-menu field + in-game G overlay)
+void ToggleSystemOverlay();
+bool IsSystemOverlayOpen();
+bool SystemInputCapturesKeyboard();
+bool HandleSystemKeyDown(SDL_Keycode key, Uint16 mod, bool isRepeat); // true = consumed
+void HandleSystemTextInput(const char* utf8Text);
+void DrawSystemOverlay(SDL_Renderer* renderer, TTF_Font* font, int width, int height);
+bool HandleSystemOverlayClick(int x, int y, int width, int height);
 }
 #endif
