@@ -24,6 +24,12 @@ Moon moons[MOON_COUNT] = {
     {5,18.0,1.6,0.25,3.3,0.0,0.027,"Enceladus",{0,0},0,0.0},
     {7,22.0,2.4,-0.13,5.0,0.0,-0.020,"Triton",{0,0},0,0.0}
 };
+int activePlanetCount = PLANET_COUNT;
+int activeMoonCount = MOON_COUNT;
+int planetTextureSlot[PLANET_COUNT] = {0,1,2,3,4,5,6,7};
+int moonTextureSlot[MOON_COUNT] = {0,1,2,3,4,5,6,7,8};
+std::string planetNameStorage[PLANET_COUNT];
+std::string moonNameStorage[MOON_COUNT];
 
 bool isDragging = false;
 bool didDrag = false;
