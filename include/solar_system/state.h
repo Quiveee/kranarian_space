@@ -1,4 +1,71 @@
-Merge these additions into the selected C++ code without deleting anything:
+#ifndef SOLAR_SYSTEM_STATE_H
+#define SOLAR_SYSTEM_STATE_H
+#include "types.h"
+namespace solar {
+// Shared game state. Definitions live in game_state.cpp.
+extern Planet planets[PLANET_COUNT];
+extern Moon moons[MOON_COUNT];
+extern bool isDragging;
+extern bool didDrag;
+extern Point mouseDownPos;
+extern Point lastMousePos;
+extern double cameraYaw;
+extern double cameraPitch;
+extern bool cameraFollowShip;
+extern double cameraShipYawOffset;
+extern double sunRotationAngle;
+extern int focusedPlanet;
+extern double currentZoom;
+extern double targetZoom;
+extern double focusOffsetX;
+extern double focusOffsetY;
+extern double focusOffsetZ;
+extern bool isPaused;
+extern bool orbitMotionEnabled;
+extern bool slowTimeEnabled;
+extern bool isGuidingShip;
+extern WorldPoint shipPosition;
+extern WorldPoint shipTarget;
+extern const WorldPoint initialShipPosition;
+extern double shipHeading;
+extern double shipBoostTime;
+extern double shipBoostCooldown;
+extern int shipHealth;
+extern int shipOverlappingBody;
+extern bool autopilotEnabled;
+extern int routePlanetIndex;
+extern int selectedDestinationIndex;
+extern std::vector<WorldPoint> routeWaypoints;
+extern std::size_t routeWaypointIndex;
+extern WorldPoint routeApproachDirection;
+extern double routeReplanElapsed;
+extern bool orbitingDestination;
+extern double shipOrbitAngle;
+extern double shipOrbitRadius;
+extern int score;
+extern int coins;
+extern int lockedEnemyIndex;
+extern int scanningMoonIndex;
+extern double moonScanElapsed;
+extern bool moonScanComplete;
+extern ScreenState screenState;
+extern bool hasSavedGame;
+extern bool hasActiveSession;
+extern double musicVolume;
+extern double sfxVolume;
+extern bool showHelp;
+extern bool showJournal;
+extern bool rewardClaimed[DISCOVERY_COUNT];
+extern std::vector<std::string> journalEntries;
+extern std::string routeStatus;
+extern std::vector<ArrivalEffect> arrivalEffects;
+extern std::deque<TrailPoint> shipTrail;
+extern std::vector<Particle> collisionParticles;
+extern std::vector<EnemyShip> enemyShips;
+extern std::vector<Projectile> playerProjectiles;
+extern std::vector<Projectile> enemyProjectiles;
+extern double weaponCooldown;
+extern std::uint32_t particleRandomState;
 // Active-system tables (see system_generator.h). Defaults reproduce classic Sol.
 extern int activePlanetCount;
 extern int activeMoonCount;
