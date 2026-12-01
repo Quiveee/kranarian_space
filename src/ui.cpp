@@ -85,7 +85,7 @@ void UpdatePlanetScreenPositions(int width, int height) {
         planets[i].lastScreenRadius = std::max(baseRadius, 2);
         planets[i].lastDepth = depth;
     }
-    for (int i = 0; i < MOON_COUNT; ++i) {
+    for (int i = 0; i < activeMoonCount; ++i) {
         const int parent = moons[i].parentPlanet;
         const bool visible = (focusedPlanet == parent && currentZoom >= 1.7) ||
             (orbitingDestination && routePlanetIndex == parent);
