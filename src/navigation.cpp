@@ -1,4 +1,5 @@
 #include "solar_system/navigation.h"
+#include "solar_system/system_generator.h"
 #include "solar_system/effects.h"
 #include "solar_system/audio.h"
 #include "solar_system/pathfinding.h"
@@ -12,7 +13,7 @@ namespace solar {
 namespace {
 double MaxMoonOrbitForPlanet(int planetIndex) {
     double largest = 0.0;
-    for (int i = 0; i < MOON_COUNT; ++i) {
+    for (int i = 0; i < activeMoonCount; ++i) {
         if (moons[i].parentPlanet == planetIndex)
             largest = std::max(largest, moons[i].orbitRadius);
     }
@@ -21,7 +22,7 @@ double MaxMoonOrbitForPlanet(int planetIndex) {
 double SafeOrbitRadiusForDestination(int destinationIndex) {
     if (destinationIndex == -1) return 82.0;
     const int parent = DestinationParentPlanet(destinationIndex);
-    if (parent >= 0 && parent < PLANET_COUNT)
+    if (parent >= 0 && parent < activePlanetCount)
         return planets[parent].baseSize + MaxMoonOrbitForPlanet(parent) + 40.0;
     return 55.0;
 }
@@ -75,13 +76,14 @@ void CheckWorldCollisions() {
     if (shipHealth <= 0) return;
     int touchingBody = -2;
 
-    // The Sun is checked first and is a lethal hazard.
-    const double sunRadius = 32.0;
-    if (ShipTouchesCircle(0.0, 0.0, sunRadius)) {
-        touchingBody = -1;
-        RegisterImpact(-1, 0.0, 0.0, sunRadius);
+    // The Sun(s) are checked first and are a lethal hazard.
+    const int hitStar = StarOverlapping(shipPosition.x, shipPosition.z, SHIP_HALF_LENGTH);
+    if (hitStar >= 0) {
+        const StarBody& star = currentSystem.stars[hitStar];
+        touchingBody = hitStar == 0 ? -1 : -3;
+        RegisterImpact(touchingBody, star.position.x, star.position.z, star.radius);
     } else {
-        for (int i = 0; i < PLANET_COUNT; ++i) {
+        for (int i = 0; i < activePlanetCount; ++i) {
             const WorldPoint body = PlanetWorldPosition(i);
             if (ShipTouchesCircle(body.x, body.z, planets[i].baseSize)) {
                 touchingBody = i;
@@ -90,7 +92,7 @@ void CheckWorldCollisions() {
             }
         }
         if (touchingBody == -2) {
-            for (int i = 0; i < MOON_COUNT; ++i) {
+            for (int i = 0; i < activeMoonCount; ++i) {
                 const WorldPoint body = MoonWorldPosition(i);
                 if (ShipTouchesCircle(body.x, body.z, moons[i].baseSize)) {
                     touchingBody = 100 + i;
@@ -107,7 +109,7 @@ void CheckWorldCollisions() {
 
 WorldPoint DestinationWorldPosition(int destinationIndex) {
     if (destinationIndex == -1) return {0.0, 0.0};
-    if (destinationIndex >= 0 && destinationIndex < PLANET_COUNT)
+    if (destinationIndex >= 0 && destinationIndex < activePlanetCount)
         return PlanetWorldPosition(destinationIndex);
     if (IsMoonDestination(destinationIndex))
         return MoonWorldPosition(MoonIndexFromDestination(destinationIndex));
@@ -115,8 +117,8 @@ WorldPoint DestinationWorldPosition(int destinationIndex) {
 }
 
 double DestinationRadius(int destinationIndex) {
-    if (destinationIndex == -1) return 32.0;
-    if (destinationIndex >= 0 && destinationIndex < PLANET_COUNT)
+    if (destinationIndex == -1) return currentSystem.centralClearance;
+    if (destinationIndex >= 0 && destinationIndex < activePlanetCount)
         return planets[destinationIndex].baseSize;
     if (IsMoonDestination(destinationIndex))
         return moons[MoonIndexFromDestination(destinationIndex)].baseSize;
@@ -246,7 +248,7 @@ void EnterDestinationOrbit() {
 }
 
 void UpdateMoonScan(double realDeltaSeconds) {
-    if (!orbitingDestination || scanningMoonIndex < 0 || scanningMoonIndex >= MOON_COUNT ||
+    if (!orbitingDestination || scanningMoonIndex < 0 || scanningMoonIndex >= activeMoonCount ||
         moonScanComplete || isPaused) return;
     moonScanElapsed = std::min(MOON_SCAN_SECONDS, moonScanElapsed + realDeltaSeconds);
     const int percent = static_cast<int>(100.0 * moonScanElapsed / MOON_SCAN_SECONDS);

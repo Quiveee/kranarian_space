@@ -1,4 +1,5 @@
 #include "solar_system/diagnostics.h"
+#include "solar_system/system_generator.h"
 #include "solar_system/state.h"
 #include <cmath>
 #include <fstream>
@@ -32,9 +33,9 @@ bool RunRuntimeDiagnostics(std::string& report) {
     check(collisionParticles.size() <= 12000);
     check(playerProjectiles.size() <= 512);
     check(enemyProjectiles.size() <= 512);
-    for (int i = 0; i < PLANET_COUNT; ++i)
+    for (int i = 0; i < activePlanetCount; ++i)
         check(Finite(planets[i].angle) && Finite(planets[i].rotationAngle));
-    for (int i = 0; i < MOON_COUNT; ++i)
+    for (int i = 0; i < activeMoonCount; ++i)
         check(Finite(moons[i].angle) && Finite(moons[i].rotationAngle));
     for (const EnemyShip& enemy : enemyShips)
         if (enemy.active) check(Finite(enemy.position.x) && Finite(enemy.position.z) && Finite(enemy.heading));

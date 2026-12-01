@@ -34,6 +34,8 @@ add_executable(solar_system
     src/save.cpp
     src/diagnostics.cpp
     third_party/libs_impl.cpp
+        include/solar_system/system_generator.h
+        src/system_generator.cpp
 )
 
 target_include_directories(solar_system PRIVATE

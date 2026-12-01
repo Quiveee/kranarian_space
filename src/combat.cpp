@@ -2,6 +2,7 @@
 #include "solar_system/effects.h"
 #include "solar_system/audio.h"
 #include "solar_system/world.h"
+#include "solar_system/system_generator.h"
 #include <algorithm>
 #include <cmath>
 
@@ -23,7 +24,10 @@ void ScheduleEnemyRespawn(EnemyShip& enemy) {
 
 void SpawnEnemy(EnemyShip& enemy) {
     const double angle = Random01() * 2.0 * PI;
-    const double radius = 790.0 + Random01() * 90.0; // Patrol just inside the meteor belt.
+    const double baseRadius = currentSystem.patrolRadius > 0.0
+        ? currentSystem.patrolRadius
+        : 790.0;
+    const double radius = baseRadius + Random01() * 90.0;
     enemy.position = {std::cos(angle) * radius, std::sin(angle) * radius};
     enemy.patrolRadius = radius;
     enemy.orbitDirection = Random01() > 0.5 ? 1.0 : -1.0;
@@ -198,7 +202,7 @@ void UpdateEnemyShips(double realDeltaSeconds, double simulationDelta) {
         // Enemy ships can be worn down by colliding with planets five times.
         if (enemy.planetHitCooldown <= 0.0) {
             bool impacted = false;
-            for (int p = 0; p < PLANET_COUNT; ++p) {
+            for (int p = 0; p < activePlanetCount; ++p) {
                 const WorldPoint body = PlanetWorldPosition(p);
                 const double hit = enemy.radius + planets[p].baseSize;
                 const double px = enemy.position.x - body.x;

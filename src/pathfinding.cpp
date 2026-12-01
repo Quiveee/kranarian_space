@@ -1,4 +1,5 @@
 #include "solar_system/pathfinding.h"
+#include "solar_system/system_generator.h"
 #include "solar_system/world.h"
 #include <algorithm>
 #include <cmath>
@@ -22,8 +23,8 @@ double GridWorld(int index) { return GRID_MIN + index * GRID_STEP; }
 // cell overlaps a safety zone. The destination itself is approached from an
 // outside staging ring, so every planet and moon remains an obstacle.
 double ObstacleClearance(double x, double z) {
-    double clearance = std::sqrt(x * x + z * z) - (32.0 + SHIP_CLEARANCE + SAFETY_MARGIN);
-    for (int i = 0; i < PLANET_COUNT; ++i) {
+    double clearance = std::sqrt(x * x + z * z) - (currentSystem.centralClearance + SHIP_CLEARANCE + SAFETY_MARGIN);
+    for (int i = 0; i < activePlanetCount; ++i) {
         const WorldPoint p = PlanetWorldPosition(i);
         const double dx = x - p.x;
         const double dz = z - p.z;
@@ -31,7 +32,7 @@ double ObstacleClearance(double x, double z) {
             (planets[i].baseSize + SHIP_CLEARANCE + SAFETY_MARGIN);
         clearance = std::min(clearance, bodyClearance);
     }
-    for (int i = 0; i < MOON_COUNT; ++i) {
+    for (int i = 0; i < activeMoonCount; ++i) {
         const WorldPoint m = MoonWorldPosition(i);
         const double dx = x - m.x;
         const double dz = z - m.z;

@@ -1,6 +1,7 @@
 #include "solar_system/solar_system.h"
 #include "solar_system/diagnostics.h"
 #include "solar_system/mod_assets.h"
+#include "solar_system/system_generator.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,6 +39,7 @@ int main(int, char**) {
 
     RenderAssets renderAssets;
     InitializeRenderAssets(renderer, renderAssets);
+    InitializeSystemGenerator(renderAssets);
     InitializeEnemyShips();
     InitializeAudio(); // Optional. The game runs silently if no WAV files are present.
     SetAudioVolumes(musicVolume, sfxVolume);
@@ -103,7 +105,14 @@ int main(int, char**) {
                     running = false;
                     break;
 
+                case SDL_TEXTINPUT:
+                    HandleSystemTextInput(event.text.text);
+                    break;
+
                 case SDL_KEYDOWN:
+                    // The System-ID field / overlay gets first refusal on every key.
+                    if (HandleSystemKeyDown(event.key.keysym.sym, event.key.keysym.mod,
+                                            event.key.repeat != 0)) break;
                     if (event.key.repeat != 0) break;
                     if (event.key.keysym.sym == SDLK_ESCAPE) {
                         if (screenState == ScreenState::Settings) {
@@ -156,7 +165,10 @@ int main(int, char**) {
                     } else if (event.key.keysym.sym == SDLK_j) {
                         showJournal = !showJournal;
                         if (showJournal) showHelp = false;
+                    } else if (event.key.keysym.sym == SDLK_g) {
+                        ToggleSystemOverlay();
                     }
+
                     break;
 
                 case SDL_MOUSEWHEEL: {
@@ -170,6 +182,17 @@ int main(int, char**) {
                 }
 
                 case SDL_MOUSEBUTTONDOWN:
+                    if (screenState == ScreenState::Playing && IsSystemOverlayOpen()) {
+                        if (event.button.button == SDL_BUTTON_LEFT) {
+                            Point overlayMouse;
+                            ConvertWindowToRenderCoordinates(window, renderer,
+                                event.button.x, event.button.y, overlayMouse.x, overlayMouse.y);
+                            int overlayW = 1, overlayH = 1;
+                            SDL_GetRendererOutputSize(renderer, &overlayW, &overlayH);
+                            HandleSystemOverlayClick(overlayMouse.x, overlayMouse.y, overlayW, overlayH);
+                        }
+                        break;
+                    }
                     if (event.button.button == SDL_BUTTON_LEFT) {
                         Point mouse;
                         ConvertWindowToRenderCoordinates(window, renderer,
@@ -301,7 +324,7 @@ int main(int, char**) {
                 diagnosticsElapsed = 0.0;
                 std::string diagnosticReport;
                 const bool healthy = RunRuntimeDiagnostics(diagnosticReport);
-                const bool saved = SaveGame();
+                const bool saved = SavePersistentProgress();
                 routeStatus = diagnosticReport + (saved ? " | autosaved" : " | autosave failed");
                 if (!healthy) std::cerr << diagnosticReport << '\n';
             }
@@ -314,20 +337,21 @@ int main(int, char**) {
                 meteor.angle += meteor.orbitSpeed * simulationDelta;
                 meteor.spin += (0.05 + meteor.orbitSpeed) * simulationDelta;
             }
-            for (int i = 0; i < PLANET_COUNT; ++i) {
+            for (int i = 0; i < activePlanetCount; ++i) {
                 if (orbitMotionEnabled) {
                     planets[i].angle = std::fmod(planets[i].angle + planets[i].speed * simulationDelta * 60.0, 2.0 * PI);
                 }
                 planets[i].rotationAngle = std::fmod(planets[i].rotationAngle +
                     planets[i].rotationSpeed * simulationDelta * 60.0, 2.0 * PI);
             }
-            for (int i = 0; i < MOON_COUNT; ++i) {
+            for (int i = 0; i < activeMoonCount; ++i) {
                 if (orbitMotionEnabled) moons[i].angle = std::fmod(
                     moons[i].angle + moons[i].speed * simulationDelta * 60.0, 2.0 * PI);
                 moons[i].rotationAngle = std::fmod(moons[i].rotationAngle +
                     moons[i].rotationSpeed * simulationDelta * 60.0, 2.0 * PI);
             }
 
+            UpdateSystemStars(orbitMotionEnabled ? simulationDelta : 0.0);   // NEW
             UpdateEnemyShips(deltaSeconds, simulationDelta);
             UpdateEnemyAim(deltaSeconds);
             UpdateProjectiles(deltaSeconds, simulationDelta);
@@ -435,7 +459,7 @@ int main(int, char**) {
                 const WorldPoint body = DestinationOrbitCenter(selectedDestinationIndex);
                 targetX = body.x;
                 targetZ = body.z;
-            } else if (focusedPlanet >= 0 && focusedPlanet < PLANET_COUNT) {
+            } else if (focusedPlanet >= 0 && focusedPlanet < activePlanetCount) {
                 const WorldPoint body = PlanetWorldPosition(focusedPlanet);
                 targetX = body.x;
                 targetZ = body.z;
@@ -456,12 +480,13 @@ int main(int, char**) {
                 shipControlsCache, statusCache, routeCache, scanCache, healthCache, scoreCache,
                 helpCaches, planetNameCaches, moonNameCaches, journalCaches,
                 renderAssets, shipTrail, width, height, elapsedSeconds);
+            DrawSystemOverlay(renderer, font, width, height);
             DrawGameMenu(renderer, font, width, height);
             SDL_RenderPresent(renderer);
         }
     }
 
-    if (hasActiveSession) SaveGame();
+    if (hasActiveSession) SavePersistentProgress();
     DestroyTextCache(focusCache); DestroyTextCache(controlsCache);
     DestroyTextCache(pauseCache); DestroyTextCache(shipControlsCache);
     DestroyTextCache(statusCache); DestroyTextCache(routeCache); DestroyTextCache(scanCache);

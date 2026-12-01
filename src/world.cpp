@@ -2,8 +2,22 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include "solar_system/system_generator.h"
 
 namespace solar {
+
+std::string DestinationName(int destinationIndex) {
+    if (destinationIndex == -1) {
+        if (currentSystem.classic) return "Sun";
+        return currentSystem.binary ? currentSystem.name + " A/B" : currentSystem.name;
+    }
+    if (destinationIndex >= 0 && destinationIndex < activePlanetCount) return planets[destinationIndex].name;
+    if (IsMoonDestination(destinationIndex)) {
+        const int moonIndex = MoonIndexFromDestination(destinationIndex);
+        if (moonIndex < activeMoonCount) return moons[moonIndex].name;
+    }
+    return "Unknown";
+}
 
 double PerspectiveFactor(double depth) {
     // The old unbounded linear scale could collapse distant geometry to a
@@ -130,13 +144,6 @@ int DestinationParentPlanet(int destinationIndex) {
     if (destinationIndex >= 0 && destinationIndex < PLANET_COUNT) return destinationIndex;
     if (IsMoonDestination(destinationIndex)) return moons[MoonIndexFromDestination(destinationIndex)].parentPlanet;
     return -1;
-}
-
-std::string DestinationName(int destinationIndex) {
-    if (destinationIndex == -1) return "Sun";
-    if (destinationIndex >= 0 && destinationIndex < PLANET_COUNT) return planets[destinationIndex].name;
-    if (IsMoonDestination(destinationIndex)) return moons[MoonIndexFromDestination(destinationIndex)].name;
-    return "Unknown";
 }
 
 WorldPoint DestinationOrbitCenter(int destinationIndex) {
