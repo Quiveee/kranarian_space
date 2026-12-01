@@ -318,7 +318,7 @@ void DrawEnemyShip(SDL_Renderer* renderer, const EnemyShip& enemy,
                    int width, int height) {
     if (!enemy.active) return;
     DrawObjModel(renderer, model, texture,
-        {enemy.position.x, 0.28, enemy.position.z}, 1.0, 0.0,
+        {enemy.position.x, 0.28, enemy.position.z}, 2.2, 0.0,
         enemy.heading, true, -enemy.position.x, 0.9, -enemy.position.z,
         false, width, height);
 }

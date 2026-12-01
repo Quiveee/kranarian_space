@@ -332,6 +332,10 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
             const size_t enemyIndex = static_cast<size_t>(-2000 - item.id);
             if (enemyIndex < enemyShips.size()) {
                 DrawEnemyShip(renderer, enemyShips[enemyIndex], assets.enemyModel, assets.enemyTexture, width, height);
+                DrawCircleOutline(renderer, enemyShips[enemyIndex].lastScreenPos.x,
+                    enemyShips[enemyIndex].lastScreenPos.y,
+                    std::max(5, enemyShips[enemyIndex].lastScreenRadius + 2),
+                    {255, 88, 88, 200}, 24);
                 if (static_cast<int>(enemyIndex) == lockedEnemyIndex) {
                     DrawCircleOutline(renderer, enemyShips[enemyIndex].lastScreenPos.x,
                         enemyShips[enemyIndex].lastScreenPos.y,

@@ -440,7 +440,7 @@ int main(int, char**) {
             }
             cameraFollowShip = shouldFollowShip;
 
-            double targetX = 0.0, targetY = 0.0, targetZ = 0.0;
+            double targetX = 0.0, targetY = 0.0, targetZ = shipPosition.z;
             if (cameraFollowShip) {
                 targetX = shipPosition.x;
                 targetZ = shipPosition.z;
