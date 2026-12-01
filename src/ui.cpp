@@ -74,7 +74,7 @@ void ConvertWindowToRenderCoordinates(SDL_Window* window, SDL_Renderer* renderer
 void UpdatePlanetScreenPositions(int width, int height) {
     const int centerX = width / 2;
     const int centerY = height / 2;
-    for (int i = 0; i < PLANET_COUNT; ++i) {
+    for (int i = 0; i < activePlanetCount; ++i) {
         const WorldPoint body = PlanetWorldPosition(i);
         double depth = 0.0;
         const Point point = Project3D(body.x, 0.0, body.z, cameraYaw, cameraPitch,
