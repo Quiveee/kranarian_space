@@ -10,6 +10,13 @@
 
 namespace solar {
 
+namespace {
+    // HUD caches kept local so RenderScene()'s signature doesn't change.
+    TextCache systemIdCache;
+    TextCache systemTagCache;
+    TextCache starBNameCache;
+}
+
 void DrawTextCached(SDL_Renderer* renderer, TTF_Font* font, TextCache& cache,
                     const std::string& value, SDL_Color color,
                     int x, int y, bool alignRight) {
