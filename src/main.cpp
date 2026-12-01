@@ -96,6 +96,8 @@ int main(int, char**) {
     const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
     double elapsedSeconds = 0.0;
     double diagnosticsElapsed = 0.0;
+    bool cameraRelativeMode = false;
+    bool steeringWindowGrab = false;
 
     while (running) {
         SDL_Event event;
@@ -115,6 +117,15 @@ int main(int, char**) {
                                             event.key.repeat != 0)) break;
                     if (event.key.repeat != 0) break;
                     if (event.key.keysym.sym == SDLK_ESCAPE) {
+                        if (cameraRelativeMode) {
+                            SDL_SetRelativeMouseMode(SDL_FALSE);
+                            cameraRelativeMode = false;
+                        }
+                        if (steeringWindowGrab) {
+                            SDL_SetWindowGrab(window, SDL_FALSE);
+                            steeringWindowGrab = false;
+                        }
+                        SDL_CaptureMouse(SDL_FALSE);
                         if (screenState == ScreenState::Settings) {
                             CloseMenuScreen();
                         } else if (screenState == ScreenState::MainMenu) {
@@ -136,6 +147,17 @@ int main(int, char**) {
                     }
                     if (event.key.keysym.sym == SDLK_g) {
                         ToggleSystemOverlay();
+                        if (cameraRelativeMode) {
+                            SDL_SetRelativeMouseMode(SDL_FALSE);
+                            cameraRelativeMode = false;
+                        }
+                        if (steeringWindowGrab) {
+                            SDL_SetWindowGrab(window, SDL_FALSE);
+                            steeringWindowGrab = false;
+                        }
+                        SDL_CaptureMouse(SDL_FALSE);
+                        isDragging = false;
+                        isGuidingShip = false;
                         break;
                     }
                     if (screenState != ScreenState::Playing) break;
@@ -145,6 +167,14 @@ int main(int, char**) {
                         isPaused = true;
                         isDragging = false;
                         isGuidingShip = false;
+                        if (cameraRelativeMode) {
+                            SDL_SetRelativeMouseMode(SDL_FALSE);
+                            cameraRelativeMode = false;
+                        }
+                        if (steeringWindowGrab) {
+                            SDL_SetWindowGrab(window, SDL_FALSE);
+                            steeringWindowGrab = false;
+                        }
                         SDL_CaptureMouse(SDL_FALSE);
                     } else if (event.key.keysym.sym == SDLK_c) {
                         cameraPitch = 0.42;
@@ -210,6 +240,7 @@ int main(int, char**) {
                             didDrag = false;
                             mouseDownPos = mouse;
                             lastMousePos = mouseDownPos;
+                            cameraRelativeMode = SDL_SetRelativeMouseMode(SDL_TRUE) == 0;
                             SDL_CaptureMouse(SDL_TRUE);
                         }
                     } else if (event.button.button == SDL_BUTTON_RIGHT &&
@@ -236,6 +267,8 @@ int main(int, char**) {
                         routeStatus = slowTimeEnabled
                             ? "Manual flight: right-drag to steer"
                             : "Press T to enable slow motion before steering";
+                        SDL_SetWindowGrab(window, SDL_TRUE);
+                        steeringWindowGrab = true;
                         SDL_CaptureMouse(SDL_TRUE);
                     }
                     break;
@@ -252,19 +285,25 @@ int main(int, char**) {
                     }
                     if (screenState != ScreenState::Playing) break;
                     if (isDragging) {
-                        Point mouse;
-                        ConvertWindowToRenderCoordinates(window, renderer,
-                            event.motion.x, event.motion.y, mouse.x, mouse.y);
-                        const int dx = mouse.x - lastMousePos.x;
-                        const int dy = mouse.y - lastMousePos.y;
-                        if (std::abs(mouse.x - mouseDownPos.x) > 4 ||
-                            std::abs(mouse.y - mouseDownPos.y) > 4) didDrag = true;
-                        cameraYaw -= dx * 0.008;
-                        cameraPitch -= dy * 0.008;
+                        int dx = event.motion.xrel;
+                        int dy = event.motion.yrel;
+                        if (!cameraRelativeMode) {
+                            Point mouse;
+                            ConvertWindowToRenderCoordinates(window, renderer,
+                                event.motion.x, event.motion.y, mouse.x, mouse.y);
+                            dx = mouse.x - lastMousePos.x;
+                            dy = mouse.y - lastMousePos.y;
+                            if (std::abs(mouse.x - mouseDownPos.x) > 4 ||
+                                std::abs(mouse.y - mouseDownPos.y) > 4) didDrag = true;
+                            lastMousePos = mouse;
+                        } else if (std::abs(dx) > 0 || std::abs(dy) > 0) {
+                            didDrag = true;
+                        }
+                        cameraYaw -= dx * 0.003;
+                        cameraPitch -= dy * 0.003;
                         cameraYaw = std::fmod(cameraYaw, 2.0 * PI);
                         cameraPitch = std::max(-1.48, std::min(1.48, cameraPitch));
-                        if (cameraFollowShip) cameraShipYawOffset -= dx * 0.008;
-                        lastMousePos = mouse;
+                        if (cameraFollowShip) cameraShipYawOffset -= dx * 0.003;
                     }
                     if (isGuidingShip) {
                         Point mouseScreen;
@@ -282,19 +321,31 @@ int main(int, char**) {
                         EndMenuMouseInteraction();
                         if (isDragging) {
                             isDragging = false;
+                            if (cameraRelativeMode) {
+                                SDL_SetRelativeMouseMode(SDL_FALSE);
+                                cameraRelativeMode = false;
+                            }
                             if (!isGuidingShip) SDL_CaptureMouse(SDL_FALSE);
                             if (!didDrag && screenState == ScreenState::Playing) {
-                                int clickX = 0, clickY = 0;
-                                ConvertWindowToRenderCoordinates(window, renderer,
-                                    event.button.x, event.button.y, clickX, clickY);
+                                // Relative mode recentres the cursor; a click is
+                                // resolved at the saved mouse-down coordinates.
+                                const int clickX = mouseDownPos.x;
+                                const int clickY = mouseDownPos.y;
                                 int renderW = 1, renderH = 1;
                                 SDL_GetRendererOutputSize(renderer, &renderW, &renderH);
                                 if (!HandleGalaxyHudClick(clickX, clickY, renderW, renderH))
                                     HandleClick(clickX, clickY, renderW, renderH);
                             }
+                        } else if (cameraRelativeMode) {
+                            SDL_SetRelativeMouseMode(SDL_FALSE);
+                            cameraRelativeMode = false;
                         }
-                    } else if (event.button.button == SDL_BUTTON_RIGHT && isGuidingShip) {
-                        isGuidingShip = false;
+                    } else if (event.button.button == SDL_BUTTON_RIGHT) {
+                        if (isGuidingShip) isGuidingShip = false;
+                        if (steeringWindowGrab) {
+                            SDL_SetWindowGrab(window, SDL_FALSE);
+                            steeringWindowGrab = false;
+                        }
                         if (!isDragging) SDL_CaptureMouse(SDL_FALSE);
                     }
                     break;
@@ -307,6 +358,14 @@ int main(int, char**) {
                     if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                         isDragging = false;
                         isGuidingShip = false;
+                        if (cameraRelativeMode) {
+                            SDL_SetRelativeMouseMode(SDL_FALSE);
+                            cameraRelativeMode = false;
+                        }
+                        if (steeringWindowGrab) {
+                            SDL_SetWindowGrab(window, SDL_FALSE);
+                            steeringWindowGrab = false;
+                        }
                         SDL_CaptureMouse(SDL_FALSE);
                     }
                     break;
@@ -497,6 +556,9 @@ int main(int, char**) {
         }
     }
 
+    if (cameraRelativeMode) SDL_SetRelativeMouseMode(SDL_FALSE);
+    if (steeringWindowGrab) SDL_SetWindowGrab(window, SDL_FALSE);
+    SDL_CaptureMouse(SDL_FALSE);
     if (hasActiveSession) SavePersistentProgress();
     DestroyTextCache(focusCache); DestroyTextCache(controlsCache);
     DestroyTextCache(pauseCache); DestroyTextCache(shipControlsCache);
