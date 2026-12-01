@@ -1,0 +1,435 @@
+#include "solar_system/navigation.h"
+#include "solar_system/effects.h"
+#include "solar_system/audio.h"
+#include "solar_system/pathfinding.h"
+#include <algorithm>
+#include <cmath>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace solar {
+namespace {
+double MaxMoonOrbitForPlanet(int planetIndex) {
+    double largest = 0.0;
+    for (int i = 0; i < MOON_COUNT; ++i) {
+        if (moons[i].parentPlanet == planetIndex)
+            largest = std::max(largest, moons[i].orbitRadius);
+    }
+    return largest;
+}
+double SafeOrbitRadiusForDestination(int destinationIndex) {
+    if (destinationIndex == -1) return 82.0;
+    const int parent = DestinationParentPlanet(destinationIndex);
+    if (parent >= 0 && parent < PLANET_COUNT)
+        return planets[parent].baseSize + MaxMoonOrbitForPlanet(parent) + 40.0;
+    return 55.0;
+}
+}
+
+bool ShipTouchesCircle(double centerX, double centerZ, double radius) {
+    const double dx = shipPosition.x - centerX;
+    const double dz = shipPosition.z - centerZ;
+    const double sinHeading = std::sin(shipHeading);
+    const double cosHeading = std::cos(shipHeading);
+    const double localX = -dx * sinHeading + dz * cosHeading;
+    const double localY = -dx * cosHeading - dz * sinHeading;
+    const double closestX = std::max(-SHIP_HALF_WIDTH, std::min(SHIP_HALF_WIDTH, localX));
+    const double closestY = std::max(-SHIP_HALF_LENGTH, std::min(SHIP_HALF_LENGTH, localY));
+    const double edgeX = localX - closestX;
+    const double edgeY = localY - closestY;
+    return edgeX * edgeX + edgeY * edgeY <= radius * radius;
+}
+
+void RegisterImpact(int bodyId, double centerX, double centerZ, double radius) {
+    if (bodyId == shipOverlappingBody) return;
+    double dx = shipPosition.x - centerX;
+    double dz = shipPosition.z - centerZ;
+    double length = std::sqrt(dx * dx + dz * dz);
+    if (length < 0.001) {
+        dx = 1.0;
+        dz = 0.0;
+        length = 1.0;
+    }
+    const double nx = dx / length;
+    const double nz = dz / length;
+    SpawnCollisionBurst(centerX + nx * radius, centerZ + nz * radius);
+    PlaySound(SoundEffect::Impact);
+
+    if (bodyId == -1) {
+        shipHealth = 0; // Touching the Sun destroys the ship immediately.
+        routeStatus = "The ship hit the Sun! Press R to repair";
+    } else {
+        shipHealth = std::max(0, shipHealth - 1);
+        routeStatus = shipHealth > 0
+            ? "Impact! Hull integrity reduced"
+            : "Ship destroyed! Press R to repair";
+    }
+    if (shipHealth <= 0) {
+        autopilotEnabled = false;
+        // Keep the right-mouse capture state until the actual button-up event.
+    }
+}
+
+void CheckWorldCollisions() {
+    if (shipHealth <= 0) return;
+    int touchingBody = -2;
+
+    // The Sun is checked first and is a lethal hazard.
+    const double sunRadius = 32.0;
+    if (ShipTouchesCircle(0.0, 0.0, sunRadius)) {
+        touchingBody = -1;
+        RegisterImpact(-1, 0.0, 0.0, sunRadius);
+    } else {
+        for (int i = 0; i < PLANET_COUNT; ++i) {
+            const WorldPoint body = PlanetWorldPosition(i);
+            if (ShipTouchesCircle(body.x, body.z, planets[i].baseSize)) {
+                touchingBody = i;
+                RegisterImpact(i, body.x, body.z, planets[i].baseSize);
+                break;
+            }
+        }
+        if (touchingBody == -2) {
+            for (int i = 0; i < MOON_COUNT; ++i) {
+                const WorldPoint body = MoonWorldPosition(i);
+                if (ShipTouchesCircle(body.x, body.z, moons[i].baseSize)) {
+                    touchingBody = 100 + i;
+                    RegisterImpact(touchingBody, body.x, body.z, moons[i].baseSize);
+                    break;
+                }
+            }
+        }
+    }
+
+    if (touchingBody == -2) shipOverlappingBody = -2;
+    else shipOverlappingBody = touchingBody;
+}
+
+WorldPoint DestinationWorldPosition(int destinationIndex) {
+    if (destinationIndex == -1) return {0.0, 0.0};
+    if (destinationIndex >= 0 && destinationIndex < PLANET_COUNT)
+        return PlanetWorldPosition(destinationIndex);
+    if (IsMoonDestination(destinationIndex))
+        return MoonWorldPosition(MoonIndexFromDestination(destinationIndex));
+    return {0.0, 0.0};
+}
+
+double DestinationRadius(int destinationIndex) {
+    if (destinationIndex == -1) return 32.0;
+    if (destinationIndex >= 0 && destinationIndex < PLANET_COUNT)
+        return planets[destinationIndex].baseSize;
+    if (IsMoonDestination(destinationIndex))
+        return moons[MoonIndexFromDestination(destinationIndex)].baseSize;
+    return 1.0;
+}
+
+bool RecalculateDestinationRoute() {
+    if (routePlanetIndex < -1 || routePlanetIndex >= DESTINATION_COUNT) return false;
+    const WorldPoint destination = DestinationWorldPosition(routePlanetIndex);
+
+    // Prefer approaching a planet from its Sun-facing-outward side. A direct
+    // line from the ship can put Mercury's approach point inside the Sun's
+    // safety zone, so try alternate points around the destination if needed.
+    double preferredAngle = 0.0;
+    WorldPoint orbitCenter = destination;
+    int parentPlanet = -1;
+    if (IsMoonDestination(routePlanetIndex)) {
+        parentPlanet = DestinationParentPlanet(routePlanetIndex);
+        orbitCenter = PlanetWorldPosition(parentPlanet);
+        const WorldPoint moonOffset = {destination.x - orbitCenter.x,
+                                       destination.z - orbitCenter.z};
+        preferredAngle = std::atan2(moonOffset.z, moonOffset.x);
+    } else if (routePlanetIndex == -1) {
+        preferredAngle = std::atan2(shipPosition.z, shipPosition.x);
+    } else {
+        preferredAngle = std::atan2(destination.z, destination.x);
+        parentPlanet = routePlanetIndex;
+    }
+
+    const double approachDistance = SafeOrbitRadiusForDestination(routePlanetIndex);
+    const double angleStep = 2.0 * PI / 16.0;
+    const int offsets[16] = {0, 1, -1, 2, -2, 3, -3, 4,
+                             -4, 5, -5, 6, -6, 7, -7, 8};
+
+    std::vector<WorldPoint> updatedRoute;
+    bool foundRoute = false;
+    for (int candidate = 0; candidate < 16; ++candidate) {
+        const double angle = preferredAngle + offsets[candidate] * angleStep;
+        const WorldPoint candidateDirection = {std::cos(angle), std::sin(angle)};
+        const WorldPoint goal = {
+            orbitCenter.x + candidateDirection.x * approachDistance,
+            orbitCenter.z + candidateDirection.z * approachDistance
+        };
+        if (FindSafeRoute(shipPosition, goal, routePlanetIndex, updatedRoute)) {
+            routeApproachDirection = candidateDirection;
+            foundRoute = true;
+            break;
+        }
+    }
+    if (!foundRoute) return false;
+
+    routeWaypoints.swap(updatedRoute);
+    routeWaypointIndex = routeWaypoints.size() > 1 ? 1 : 0;
+    routeReplanElapsed = 0.0;
+    if (routeWaypointIndex < routeWaypoints.size())
+        shipTarget = routeWaypoints[routeWaypointIndex];
+    return true;
+}
+
+void AwardDestinationDiscovery(int destinationIndex) {
+    const int rewardIndex = destinationIndex + 1; // 0=Sun, then planets, then moons.
+    if (rewardIndex < 0 || rewardIndex >= DISCOVERY_COUNT || rewardClaimed[rewardIndex]) return;
+    rewardClaimed[rewardIndex] = true;
+    const int points = destinationIndex == -1 ? 3 : 1;
+    score += points;
+    const std::string objectName = DestinationName(destinationIndex);
+    journalEntries.push_back(objectName + "  |  +" + std::to_string(points) +
+                             (points == 1 ? " point" : " points"));
+    SpawnRewardBurst(shipPosition.x, shipPosition.z);
+    ArrivalEffect effect;
+    const WorldPoint center = DestinationWorldPosition(destinationIndex);
+    effect.x = center.x; effect.z = center.z;
+    effect.baseRadius = DestinationRadius(destinationIndex) + 4.0;
+    effect.life = 1.8; effect.maxLife = 1.8;
+    arrivalEffects.push_back(effect);
+    PlaySound(SoundEffect::Discovery);
+    routeStatus = destinationIndex == -1
+        ? "First solar visit! +3 points - logged in Journal"
+        : std::string("First visit to ") + objectName + "! +1 point - logged in Journal";
+}
+
+void EnterDestinationOrbit() {
+    if (routePlanetIndex < -1 || routePlanetIndex >= DESTINATION_COUNT) return;
+    const WorldPoint center = DestinationOrbitCenter(routePlanetIndex);
+    const double dx = shipPosition.x - center.x;
+    const double dz = shipPosition.z - center.z;
+    const double distance = std::sqrt(dx * dx + dz * dz);
+    shipOrbitAngle = distance > 0.001 ? std::atan2(dz, dx) : 0.0;
+
+    if (routePlanetIndex == -1) {
+        shipOrbitRadius = SafeOrbitRadiusForDestination(routePlanetIndex);
+    } else if (IsMoonDestination(routePlanetIndex)) {
+        // Moon scans happen while circling its parent planet. This keeps the
+        // ship outside the moon paths instead of colliding with the moon.
+        shipOrbitRadius = SafeOrbitRadiusForDestination(routePlanetIndex);
+    } else {
+        // Planet orbits with moons are deliberately placed outside the outermost
+        // moon, leaving the entire moon system visible and collision-free.
+        shipOrbitRadius = SafeOrbitRadiusForDestination(routePlanetIndex);
+    }
+
+    orbitingDestination = true;
+    autopilotEnabled = false;
+    routeWaypointIndex = routeWaypoints.size();
+
+    if (IsMoonDestination(routePlanetIndex)) {
+        const int moonIndex = MoonIndexFromDestination(routePlanetIndex);
+        const int rewardIndex = routePlanetIndex + 1;
+        if (rewardClaimed[rewardIndex]) {
+            scanningMoonIndex = -1;
+            moonScanElapsed = MOON_SCAN_SECONDS;
+            moonScanComplete = true;
+            routeStatus = std::string("Orbiting ") + DestinationName(routePlanetIndex) +
+                          " - already logged in Journal";
+        } else {
+            scanningMoonIndex = moonIndex;
+            moonScanElapsed = 0.0;
+            moonScanComplete = false;
+            routeStatus = std::string("Scanning ") + moons[moonIndex].name + "... 0%";
+        }
+    } else {
+        scanningMoonIndex = -1;
+        moonScanElapsed = 0.0;
+        moonScanComplete = false;
+        AwardDestinationDiscovery(routePlanetIndex);
+    }
+}
+
+void UpdateMoonScan(double realDeltaSeconds) {
+    if (!orbitingDestination || scanningMoonIndex < 0 || scanningMoonIndex >= MOON_COUNT ||
+        moonScanComplete || isPaused) return;
+    moonScanElapsed = std::min(MOON_SCAN_SECONDS, moonScanElapsed + realDeltaSeconds);
+    const int percent = static_cast<int>(100.0 * moonScanElapsed / MOON_SCAN_SECONDS);
+    routeStatus = std::string("Scanning ") + moons[scanningMoonIndex].name + "... " +
+                  std::to_string(percent) + "%";
+    if (moonScanElapsed >= MOON_SCAN_SECONDS) {
+        const int destinationIndex = PLANET_COUNT + scanningMoonIndex;
+        AwardDestinationDiscovery(destinationIndex);
+        moonScanComplete = true;
+        routeStatus = std::string("Scan complete: ") + moons[scanningMoonIndex].name + " +1 point";
+        PlaySound(SoundEffect::Scan);
+    }
+}
+
+void StartNavigationToDestination(int destinationIndex) {
+    if (destinationIndex < -1 || destinationIndex >= DESTINATION_COUNT) return;
+    if (shipHealth <= 0) {
+        routeStatus = "Ship destroyed. Press R to repair first";
+        return;
+    }
+    if (orbitingDestination && routePlanetIndex == destinationIndex) {
+        routeStatus = "Already orbiting this destination";
+        return;
+    }
+
+    routePlanetIndex = destinationIndex;
+    selectedDestinationIndex = destinationIndex;
+    orbitingDestination = false;
+    autopilotEnabled = false;
+    routeWaypoints.clear();
+    routeWaypointIndex = 0;
+    routeReplanElapsed = 0.0;
+    scanningMoonIndex = -1;
+    moonScanElapsed = 0.0;
+    moonScanComplete = false;
+
+    if (!RecalculateDestinationRoute()) {
+        routeStatus = std::string("No safe route to ") + DestinationName(destinationIndex);
+        return;
+    }
+
+    autopilotEnabled = true;
+    isGuidingShip = false;
+    routeStatus = std::string("Safe route to ") + DestinationName(destinationIndex) +
+                  " plotted - press T to fly";
+}
+
+void RequestAutopilot() {
+    if (autopilotEnabled) {
+        autopilotEnabled = false;
+        routeStatus = "Autopilot disengaged";
+        return;
+    }
+    if (orbitingDestination) {
+        routeStatus = "Already orbiting your destination";
+        return;
+    }
+    if (selectedDestinationIndex == -2) {
+        routeStatus = "Click a planet or the Sun to choose a destination";
+        return;
+    }
+    orbitingDestination = false;
+    StartNavigationToDestination(selectedDestinationIndex);
+}
+
+void UpdateAutopilotTarget(double realDeltaSeconds) {
+    if (!autopilotEnabled || routePlanetIndex < -1 ||
+        routePlanetIndex >= DESTINATION_COUNT) return;
+
+    // Planet positions change while the ship is en route. Re-run A* at most
+    // once per real second, using the ship's latest position and body locations.
+    routeReplanElapsed += realDeltaSeconds;
+    if (routeReplanElapsed >= 1.0) {
+        if (!RecalculateDestinationRoute()) {
+            autopilotEnabled = false;
+            routeStatus = "Route blocked - click the destination to try again";
+            return;
+        }
+    }
+
+    while (routeWaypointIndex < routeWaypoints.size()) {
+        const WorldPoint& waypoint = routeWaypoints[routeWaypointIndex];
+        const double dx = waypoint.x - shipPosition.x;
+        const double dz = waypoint.z - shipPosition.z;
+        if (dx * dx + dz * dz > 16.0) break;
+        ++routeWaypointIndex;
+    }
+
+    if (routeWaypointIndex >= routeWaypoints.size()) {
+        const WorldPoint orbitCenter = DestinationOrbitCenter(routePlanetIndex);
+        const double dx = shipPosition.x - orbitCenter.x;
+        const double dz = shipPosition.z - orbitCenter.z;
+        const double distance = std::sqrt(dx * dx + dz * dz);
+        const double orbitRadius = SafeOrbitRadiusForDestination(routePlanetIndex);
+        if (std::abs(distance - orbitRadius) <= 14.0) {
+            EnterDestinationOrbit();
+            return;
+        }
+        // The moving target may have shifted just as the ship reached the old
+        // route end; replan immediately rather than stopping short.
+        routeReplanElapsed = 1.0;
+        return;
+    }
+    shipTarget = routeWaypoints[routeWaypointIndex];
+}
+
+void UpdateShipOrbit(double simulationDelta) {
+    if (!orbitingDestination || routePlanetIndex < -1 ||
+        routePlanetIndex >= DESTINATION_COUNT) return;
+
+    const WorldPoint oldPosition = shipPosition;
+    shipOrbitAngle = std::fmod(shipOrbitAngle + SHIP_ORBIT_SPEED * simulationDelta, 2.0 * PI);
+    const WorldPoint center = DestinationOrbitCenter(routePlanetIndex);
+    shipPosition = {
+        center.x + std::cos(shipOrbitAngle) * shipOrbitRadius,
+        center.z + std::sin(shipOrbitAngle) * shipOrbitRadius
+    };
+    // Finite-difference velocity includes the ship's close orbit plus the
+    // parent planet's solar motion and, for moons, the moon's own motion.
+    const double velocityX = (shipPosition.x - oldPosition.x) / std::max(1e-6, simulationDelta);
+    const double velocityZ = (shipPosition.z - oldPosition.z) / std::max(1e-6, simulationDelta);
+    if (velocityX * velocityX + velocityZ * velocityZ > 1e-5)
+        shipHeading = std::atan2(velocityZ, velocityX);
+}
+
+
+void ActivateShipBoost() {
+    if (screenState != ScreenState::Playing || isPaused || shipHealth <= 0) return;
+    if (!slowTimeEnabled) {
+        routeStatus = "Enable slow motion with T before boosting";
+        return;
+    }
+    if (shipBoostCooldown > 0.0) {
+        routeStatus = "Boost recharging";
+        return;
+    }
+    if (orbitingDestination) {
+        routeStatus = "Boost is available while travelling, not while orbiting";
+        return;
+    }
+    const double dx = shipTarget.x - shipPosition.x;
+    const double dz = shipTarget.z - shipPosition.z;
+    const bool hasFlightCommand = autopilotEnabled || isGuidingShip ||
+                                  (dx * dx + dz * dz > 4.0);
+    if (!hasFlightCommand) {
+        routeStatus = "Choose a destination or steer before boosting";
+        return;
+    }
+    shipBoostTime = SHIP_BOOST_DURATION;
+    shipBoostCooldown = SHIP_BOOST_COOLDOWN;
+    PlaySound(SoundEffect::EngineBoost);
+    routeStatus = "BOOST ENGAGED";
+}
+
+void UpdateShipBoost(double realDeltaSeconds) {
+    shipBoostTime = std::max(0.0, shipBoostTime - realDeltaSeconds);
+    shipBoostCooldown = std::max(0.0, shipBoostCooldown - realDeltaSeconds);
+}
+
+void RepairShip() {
+    shipHealth = 3;
+    shipPosition = initialShipPosition;
+    shipTarget = initialShipPosition;
+    shipHeading = 0.0;
+    shipBoostTime = 0.0;
+    shipBoostCooldown = 0.0;
+    cameraFollowShip = false;
+    shipOverlappingBody = -2;
+    autopilotEnabled = false;
+    orbitingDestination = false;
+    selectedDestinationIndex = -2;
+    routePlanetIndex = -2;
+    routeWaypoints.clear();
+    routeWaypointIndex = 0;
+    routeReplanElapsed = 0.0;
+    isGuidingShip = false;
+    lockedEnemyIndex = -1;
+    scanningMoonIndex = -1;
+    moonScanElapsed = 0.0;
+    moonScanComplete = false;
+    shipTrail.clear();
+    routeStatus = "Ship repaired. Click a planet to navigate";
+}
+
+
+} // namespace solar

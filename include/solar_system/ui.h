@@ -1,0 +1,33 @@
+#ifndef SOLAR_SYSTEM_UI_H
+#define SOLAR_SYSTEM_UI_H
+#include "state.h"
+#include "render.h"
+#include "navigation.h"
+namespace solar {
+void DrawTextCached(SDL_Renderer* renderer, TTF_Font* font, TextCache& cache,
+                    const std::string& value, SDL_Color color,
+                    int x, int y, bool alignRight = false);
+void DrawBodyName(SDL_Renderer* renderer, TTF_Font* font, TextCache& cache,
+                  const std::string& name, int x, int y);
+void DestroyTextCache(TextCache& cache);
+void ConvertWindowToRenderCoordinates(SDL_Window* window, SDL_Renderer* renderer,
+                                      int windowX, int windowY, int& renderX, int& renderY);
+void UpdatePlanetScreenPositions(int width, int height);
+void HandleClick(int clickX, int clickY, int renderWidth, int renderHeight);
+void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
+                 TextCache& focusCache, TextCache& controlsCache,
+                 TextCache& pauseCache, TextCache& shipControlsCache,
+                 TextCache& statusCache, TextCache& routeCache, TextCache& scanCache,
+                 TextCache& healthCache, TextCache& scoreCache,
+                 TextCache helpCaches[12], TextCache planetNameCaches[PLANET_COUNT + 1],
+                 TextCache moonNameCaches[MOON_COUNT], TextCache journalCaches[JOURNAL_CACHE_COUNT],
+                 const RenderAssets& assets, const std::deque<TrailPoint>& trail,
+                 int width, int height, double elapsedSeconds);
+void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height);
+bool HandleMenuClick(int x, int y, int width, int height);
+void HandleMenuMouseMove(int x, int y, int width);
+void EndMenuMouseInteraction();
+void CloseMenuScreen();
+void DestroyMenuCaches();
+}
+#endif

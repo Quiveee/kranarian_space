@@ -1,0 +1,10 @@
+// Compile the upstream single-header implementations exactly once here.
+// Do not define any *_IMPLEMENTATION macro in another translation unit.
+#define STB_IMAGE_IMPLEMENTATION
+#include "stb_image.h"
+
+#define TINYOBJLOADER_IMPLEMENTATION
+#include "tiny_obj_loader.h"
+
+#define MINIAUDIO_IMPLEMENTATION
+#include "miniaudio.h"
