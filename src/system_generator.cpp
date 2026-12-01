@@ -95,6 +95,7 @@ GeneratedSystem BuildClassicSystem(std::uint64_t seed) {
     info.seed = seed;
     info.classic = true;
     info.binary = false;
+    info.starType = StarType::Single;
     info.name = "Sol";
     info.designation = "Sol";
     info.starCount = 1;
@@ -148,6 +149,9 @@ GeneratedSystem BuildProceduralSystem(std::uint64_t seed) {
     info.seed = seed;
     info.classic = false;
     info.binary = IsPerfectSquareSeed(seed);
+    info.starType = info.binary ? StarType::Binary :
+        ((seed % 7u) == 0u ? StarType::BlueGiant :
+         ((seed % 5u) == 0u ? StarType::RedDwarf : StarType::Single));
     info.asteroidBelt = (seed % 4u) == 0u;
 
     // Names -------------------------------------------------------------------
@@ -167,8 +171,15 @@ GeneratedSystem BuildProceduralSystem(std::uint64_t seed) {
         info.starCount = 1;
         info.stars[0].radius = SINGLE_STAR_RADIUS;
         info.stars[0].color = tints[tint0];
+        if (info.starType == StarType::RedDwarf) {
+            info.stars[0].radius = 24.0;
+            info.stars[0].color = SDL_Color{255, 116, 82, 255};
+        } else if (info.starType == StarType::BlueGiant) {
+            info.stars[0].radius = 38.0;
+            info.stars[0].color = SDL_Color{145, 190, 255, 255};
+        }
         info.stars[0].name = baseName;
-        info.centralClearance = SINGLE_STAR_RADIUS;
+        info.centralClearance = info.stars[0].radius;
     } else {
         info.starCount = 2;
         const double r1 = UniformReal(rng, 27.0, 34.0);
@@ -511,6 +522,7 @@ std::uint64_t SystemSignature(const GeneratedSystem& s) {
         h *= 1099511628211ull;
     };
     mix(s.info.binary ? 1.0 : 0.0);
+    mix(static_cast<double>(static_cast<int>(s.info.starType)));
     mix(s.info.asteroidBelt ? 1.0 : 0.0);
     mix(s.info.centralClearance);
     mix(s.info.outerRadius);
@@ -602,6 +614,17 @@ std::string SystemHeadline() {
     return "SYSTEM " + std::to_string(currentSystem.seed) + "  |  " + currentSystem.designation;
 }
 std::string SystemTagString() { return BuildTagString(currentSystem.binary, currentSystem.asteroidBelt); }
+
+std::string StarTypeName(StarType type) {
+    switch (type) {
+        case StarType::Binary: return "Binary";
+        case StarType::RedDwarf: return "Red Dwarf";
+        case StarType::BlueGiant: return "Blue Giant";
+        case StarType::Single:
+        default: return "Single";
+    }
+}
+
 int DiscoverableCount() { return activePlanetCount + activeMoonCount + 1; }
 
 bool SavePersistentProgress() {

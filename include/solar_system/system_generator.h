@@ -25,8 +25,11 @@ struct StarBody {
     std::string name = "SUN";
 };
 
+enum class StarType { Single, Binary, RedDwarf, BlueGiant };
+
 struct SystemInfo {
     std::uint64_t seed = 0;
+    StarType starType = StarType::Single;
     bool classic = true;
     bool binary = false;
     bool asteroidBelt = false;
@@ -72,6 +75,7 @@ bool IsPerfectSquareSeed(std::uint64_t seed);
 bool ParseSystemId(const std::string& text, std::uint64_t& outSeed); // digits only, <= 19 digits
 std::uint64_t RandomSeed();                    // NON-deterministic; for the Random button only
 std::string SeedTagString(std::uint64_t seed); // "[Binary Star] [Asteroid Belt]" preview
+std::string StarTypeName(StarType type);
 GeneratedSystem GenerateSystem(std::uint64_t seed); // Deterministic.
 std::uint64_t SystemSignature(const GeneratedSystem& system); // Hash for determinism tests.
 

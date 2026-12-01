@@ -336,6 +336,13 @@ struct SphereVertexData {
     double cameraFacing;
 };
 
+// UVs depend only on the sphere's local longitude/latitude. Camera orientation
+// is used for projection and culling elsewhere and cannot change the texture map.
+void SetSphereSurfaceUV(SDL_Vertex& vertex, double localLongitude, double latitude) {
+    vertex.tex_coord.x = static_cast<float>((localLongitude + PI) / (2.0 * PI));
+    vertex.tex_coord.y = static_cast<float>(0.5 - latitude / PI);
+}
+
 SphereVertexData MakeSphereVertex(double latitude, double longitude,
                                   double rotationAngle,
                                   const WorldPoint3& center, double radius,
@@ -379,8 +386,7 @@ SphereVertexData MakeSphereVertex(double latitude, double longitude,
     result.vertex.position.x = static_cast<float>(projected.x);
     result.vertex.position.y = static_cast<float>(projected.y);
     result.vertex.color = {tint, tint, tint, 255};
-    result.vertex.tex_coord.x = static_cast<float>((longitude + PI) / (2.0 * PI));
-    result.vertex.tex_coord.y = static_cast<float>(0.5 - latitude / PI);
+    SetSphereSurfaceUV(result.vertex, longitude, latitude);
     result.cameraFacing = cameraFacing;
     return result;
 }

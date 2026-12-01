@@ -134,6 +134,10 @@ int main(int, char**) {
                         }
                         break;
                     }
+                    if (event.key.keysym.sym == SDLK_g) {
+                        ToggleSystemOverlay();
+                        break;
+                    }
                     if (screenState != ScreenState::Playing) break;
 
                     if (event.key.keysym.sym == SDLK_SPACE) {
@@ -182,7 +186,7 @@ int main(int, char**) {
                 }
 
                 case SDL_MOUSEBUTTONDOWN:
-                    if (screenState == ScreenState::Playing && IsSystemOverlayOpen()) {
+                    if (IsSystemOverlayOpen()) {
                         if (event.button.button == SDL_BUTTON_LEFT) {
                             Point overlayMouse;
                             ConvertWindowToRenderCoordinates(window, renderer,
@@ -211,7 +215,7 @@ int main(int, char**) {
                     } else if (event.button.button == SDL_BUTTON_RIGHT &&
                                screenState == ScreenState::Playing) {
                         SelectEnemyTarget(-1); // Manual flight releases any combat lock.
-                        focusedPlanet = -1;
+                        focusedPlanet = -2; // Manual flight keeps the camera focused on the ship.
                         targetZoom = std::max(targetZoom, 2.8);
                         focusOffsetX = shipPosition.x;
                         focusOffsetY = 0.0;
@@ -285,7 +289,8 @@ int main(int, char**) {
                                     event.button.x, event.button.y, clickX, clickY);
                                 int renderW = 1, renderH = 1;
                                 SDL_GetRendererOutputSize(renderer, &renderW, &renderH);
-                                HandleClick(clickX, clickY, renderW, renderH);
+                                if (!HandleGalaxyHudClick(clickX, clickY, renderW, renderH))
+                                    HandleClick(clickX, clickY, renderW, renderH);
                             }
                         }
                     } else if (event.button.button == SDL_BUTTON_RIGHT && isGuidingShip) {
@@ -440,7 +445,9 @@ int main(int, char**) {
             }
             cameraFollowShip = shouldFollowShip;
 
-            double targetX = 0.0, targetY = 0.0, targetZ = shipPosition.z;
+            // Manual-flight sentinel (-2) keeps the idle camera on the ship.
+            // Explicit Sun (-1) and empty-space Solar View still target origin.
+            double targetX = shipPosition.x, targetY = 0.0, targetZ = shipPosition.z;
             if (cameraFollowShip) {
                 targetX = shipPosition.x;
                 targetZ = shipPosition.z;
@@ -455,6 +462,10 @@ int main(int, char**) {
                 const WorldPoint body = DestinationOrbitCenter(routePlanetIndex);
                 targetX = body.x;
                 targetZ = body.z;
+            } else if (selectedDestinationIndex == -1 ||
+                       (focusedPlanet == -1 && selectedDestinationIndex == -2)) {
+                targetX = 0.0;
+                targetZ = 0.0;
             } else if (selectedDestinationIndex != -2) {
                 const WorldPoint body = DestinationOrbitCenter(selectedDestinationIndex);
                 targetX = body.x;
@@ -480,8 +491,8 @@ int main(int, char**) {
                 shipControlsCache, statusCache, routeCache, scanCache, healthCache, scoreCache,
                 helpCaches, planetNameCaches, moonNameCaches, journalCaches,
                 renderAssets, shipTrail, width, height, elapsedSeconds);
-            DrawSystemOverlay(renderer, font, width, height);
             DrawGameMenu(renderer, font, width, height);
+            DrawSystemOverlay(renderer, font, width, height);
             SDL_RenderPresent(renderer);
         }
     }

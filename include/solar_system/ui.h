@@ -37,5 +37,6 @@ bool HandleSystemKeyDown(SDL_Keycode key, Uint16 mod, bool isRepeat); // true = 
 void HandleSystemTextInput(const char* utf8Text);
 void DrawSystemOverlay(SDL_Renderer* renderer, TTF_Font* font, int width, int height);
 bool HandleSystemOverlayClick(int x, int y, int width, int height);
+bool HandleGalaxyHudClick(int x, int y, int width, int height);
 }
 #endif

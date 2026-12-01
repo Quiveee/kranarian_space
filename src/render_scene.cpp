@@ -317,8 +317,9 @@ void DrawEnemyShip(SDL_Renderer* renderer, const EnemyShip& enemy,
                    const ObjModel& model, SDL_Texture* texture,
                    int width, int height) {
     if (!enemy.active) return;
+    const double zoomScale = std::max(2.4, 1.8 / std::max(0.3, currentZoom));
     DrawObjModel(renderer, model, texture,
-        {enemy.position.x, 0.28, enemy.position.z}, 2.2, 0.0,
+        {enemy.position.x, 0.28, enemy.position.z}, zoomScale, 0.0,
         enemy.heading, true, -enemy.position.x, 0.9, -enemy.position.z,
         false, width, height);
 }
@@ -333,7 +334,7 @@ void DrawLaserProjectiles(SDL_Renderer* renderer,
         if (speed < 1e-6) return;
         const double dirX = projectile.velocity.x / speed;
         const double dirZ = projectile.velocity.z / speed;
-        const double boltLength = 17.0;
+        const double boltLength = 10.5;
         const WorldPoint tailWorld = {projectile.position.x - dirX * boltLength,
                                       projectile.position.z - dirZ * boltLength};
         const Point head = WorldToScreenPoint(projectile.position, width, height);
@@ -378,8 +379,8 @@ void DrawLaserProjectiles(SDL_Renderer* renderer,
         SDL_Color core = color;
         core.a = fade;
         SDL_Color hot = {245, 252, 255, fade};
-        quad(0, 4.4 * std::max(0.5, currentZoom), halo, core);
-        quad(6, 1.2 * std::max(0.5, currentZoom), core, hot);
+        quad(0, 2.86 * std::max(0.5, currentZoom), halo, core);
+        quad(6, 0.78 * std::max(0.5, currentZoom), core, hot);
         SDL_RenderGeometry(renderer, nullptr, vertices, 12, nullptr, 0);
     };
 
