@@ -48,7 +48,15 @@ SDL2_image has been removed; no extra image, OBJ or audio development package is
   `T` switches to `5.0x (ORBITS)` while holding the player ship in place.
 - Active forward radar can lock/cycle enemy ships and moons. Guided `Kr-1E` and `Kr-1B`
   missiles use obstacle-aware guidance, show their tracking telemetry and reload over time.
-- The expanded missile bay and ammunition state persist in save format v4.
+- Balanced `1.0` flight uses a 320-unit/s cruise speed and a 2.2-rad/s base turn rate; Advanced Settings
+  multiplier values default to `1.0` and accept `0.01`–`100.0`.
+- Advanced Settings numeric boxes accept decimal input; click a value, type, press Enter to save,
+  or Esc to cancel.
+- The left-HUD sector radar draws live contacts, a target lock, and an obstacle-avoiding missile
+  trajectory preview. Kr-1E and Kr-1B bays each start with one round and can grow to four through
+  separate three-tier shop upgrades. Both reload one round every eight seconds.
+- Missile bay tiers, ammo and reload timers persist in save format v5; v4 shared-bay saves migrate
+  into both independent rack levels.
 
 ## Project layout
 
@@ -201,7 +209,8 @@ build, so the included default music and effects are available without manual co
 | Enemy targeting | Automatically lock the nearest active enemy in range |
 | Hold `F` | Fire continuously at the upgraded weapon fire rate |
 | Right mouse + move | Manually steer ship |
-| `T` | Toggle `1.0x` flight / `5.0x (ORBITS)`; in fast-forward only the celestial clock advances |
+| `T` | Toggle `1.0x` flight / `5.0x (ORBITS)`; fast-forward advances only the celestial clock |
+| `Advanced Settings` | Click the Turn, Corner Angle, Thrust, Fire Rate or Perspective value box to type a decimal; Enter saves, Esc cancels |
 | `B` | 8x boost for 1.35 seconds; 10-second cooldown |
 | `C` | Recenter the active camera target |
 | `P` | Toggle autopilot |
@@ -212,8 +221,11 @@ build, so the included default music and effects are available without manual co
 | `O` | Toggle planetary/lunar orbital motion |
 | `R` | Toggle active radar; press again to cycle targets |
 | `Shift+R` | Switch radar off |
+| `Radar scope` | Green contacts and the selected missile's curved safe-route preview appear on the left HUD |
 | `Space` | Launch `Kr-1E` at an enemy lock or `Kr-1B` at a moon lock |
 | `X` | Repair and respawn ship |
+| `U` → Weapons & Defense | Buy the Kr-1E Missile Rack or Kr-1B Bomb Bay (Lv. 0–3) |
+| `U` → Consumables | Buy Missile Restock to refill both bays |
 | `Esc` | Close overlay, return to pause menu or quit from title screen |
 
 ## Save data and diagnostics
