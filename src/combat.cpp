@@ -37,7 +37,7 @@ void SpawnEnemy(EnemyShip& enemy) {
     enemy.patrolRadius = radius;
     enemy.orbitDirection = Random01() > 0.5 ? 1.0 : -1.0;
     enemy.heading = angle + enemy.orbitDirection * PI * 0.5;
-    enemy.speed = 72.0 + Random01() * 22.0;
+    enemy.speed = 42.0 + Random01() * 14.0;
     enemy.radius = 3.2;
     enemy.active = true;
     enemy.wobble = Random01() * 2.0 * PI;
@@ -149,10 +149,10 @@ void FirePlayerWeapon() {
     projectile.position = {shipPosition.x + direction.x * (SHIP_HALF_LENGTH + 2.0),
                            shipPosition.z + direction.z * (SHIP_HALF_LENGTH + 2.0)};
     projectile.velocity = {
-        direction.x * LASER_PROJECTILE_SPEED * laserProjectileSpeedMultiplier,
-        direction.z * LASER_PROJECTILE_SPEED * laserProjectileSpeedMultiplier
+        direction.x * (LASER_PROJECTILE_SPEED * 0.62) * laserProjectileSpeedMultiplier,
+        direction.z * (LASER_PROJECTILE_SPEED * 0.62) * laserProjectileSpeedMultiplier
     };
-    projectile.life = laserProjectileLifetime * advancedSettings.weaponFireRateRangeMultiplier;
+    projectile.life = laserProjectileLifetime * 1.35 * advancedSettings.weaponFireRateRangeMultiplier;
     projectile.maxLife = projectile.life;
     projectile.color = {70, 190, 255, 255};
     playerProjectiles.push_back(projectile);
@@ -193,10 +193,10 @@ void UpdateEnemyShips(double realDeltaSeconds, double simulationDelta) {
             double turn = desired - enemy.heading;
             while (turn > PI) turn -= 2.0 * PI;
             while (turn < -PI) turn += 2.0 * PI;
-            const double maxTurn = 2.4 * realDeltaSeconds;
+            const double maxTurn = 1.05 * realDeltaSeconds;
             turn = std::max(-maxTurn, std::min(maxTurn, turn));
             enemy.heading += turn;
-            const double chaseSpeed = enemy.speed * 1.35;
+            const double chaseSpeed = enemy.speed * 1.05;
             enemy.position.x += std::cos(enemy.heading) * chaseSpeed * simulationDelta;
             enemy.position.z += std::sin(enemy.heading) * chaseSpeed * simulationDelta;
         } else {
@@ -224,9 +224,9 @@ void UpdateEnemyShips(double realDeltaSeconds, double simulationDelta) {
                 const double dirZ = shotDz / shotLength;
                 projectile.position = {enemy.position.x + dirX * (enemy.radius + 1.0),
                                        enemy.position.z + dirZ * (enemy.radius + 1.0)};
-                projectile.velocity = {dirX * LASER_PROJECTILE_SPEED,
-                                       dirZ * LASER_PROJECTILE_SPEED};
-                projectile.life = laserProjectileLifetime * advancedSettings.weaponFireRateRangeMultiplier;
+                projectile.velocity = {dirX * (LASER_PROJECTILE_SPEED * 0.62),
+                                       dirZ * (LASER_PROJECTILE_SPEED * 0.62)};
+                projectile.life = laserProjectileLifetime * 1.35 * advancedSettings.weaponFireRateRangeMultiplier;
                 projectile.maxLife = projectile.life;
                 projectile.color = {255, 92, 82, 255};
                 enemyProjectiles.push_back(projectile);
