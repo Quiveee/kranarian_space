@@ -853,6 +853,9 @@ double galaxyTransitionElapsed = 0.0;
 std::uint64_t pendingGalaxySeed = 0;
 int selectedGalaxyNode = 0;
 int pendingGalaxyNode = -1;
+ScreenState galaxyReturnScreen = ScreenState::MainMenu;
+bool galaxyReturnPaused = true;
+bool galaxyCancelTransition = false;
 
 SDL_Rect GalaxyRerollRect(int width) { return {width - 166, 24, 138, 30}; }
 SDL_Rect GalaxySolRect() { return {28, 24, 142, 30}; }
@@ -905,6 +908,29 @@ void RebuildGalaxySector() {
     }
     galaxySectorReady=true;
 }
+void EnsureCurrentSystemNode() {
+    for(std::size_t i=0;i<galaxySectorNodes.size();++i) {
+        if(galaxySectorNodes[i].seed==currentSystem.seed) {
+            selectedGalaxyNode=static_cast<int>(i);
+            return;
+        }
+    }
+    if(galaxySectorNodes.size()>=80) return;
+    const GeneratedSystem generated=GenerateSystem(currentSystem.seed);
+    GalaxyNodePreview node;
+    node.seed=currentSystem.seed;
+    node.name=generated.info.designation;
+    node.starType=StarTypeName(generated.info.starType);
+    node.planetCount=static_cast<int>(generated.planets.size());
+    node.color=GalaxyStarColor(generated.info.starType);
+    node.radius=7;
+    const double angle=std::fmod(static_cast<double>(currentSystem.seed%1000000u)*
+                                  2.399963229728653,2.0*PI);
+    node.x=std::cos(angle)*0.78;
+    node.y=std::sin(angle)*0.78*0.72;
+    galaxySectorNodes.push_back(node);
+    selectedGalaxyNode=static_cast<int>(galaxySectorNodes.size()-1);
+}
 void DrawMenuTextLeft(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,
                       int x, int y, SDL_Color color) {
     if(text.empty()) return;
@@ -953,6 +979,7 @@ void CloseSeedOverlay() {
     seedOverlayOpen=false;
     galaxyTransition=GalaxyTransitionState::None;
     galaxyTransitionElapsed=0.0;
+    galaxyCancelTransition=false;
     SetSeedFieldFocus(false);
 }
 void WarpFromOverlay(std::uint64_t seed) {
@@ -960,13 +987,26 @@ void WarpFromOverlay(std::uint64_t seed) {
     const bool leavingPause=screenState==ScreenState::Paused;
     if(startingFromMenu){ StartNewGame(); ResetSystemProgress(); }
     WarpToSystem(seed);
-    if(startingFromMenu||leavingPause){ screenState=ScreenState::Playing; isPaused=false; }
+    if(startingFromMenu||leavingPause||galaxyReturnScreen==ScreenState::Playing){
+        screenState=ScreenState::Playing;
+        isPaused=false;
+    }
     CloseSeedOverlay();
 }
 void BeginGalaxyWarp(std::uint64_t seed,int nodeIndex) {
     if(!seedOverlayOpen||galaxyTransition==GalaxyTransitionState::Leaving) return;
     pendingGalaxySeed=seed;
     pendingGalaxyNode=nodeIndex;
+    galaxyCancelTransition=false;
+    galaxyTransition=GalaxyTransitionState::Leaving;
+    galaxyTransitionElapsed=0.0;
+    SetSeedFieldFocus(false);
+}
+void BeginGalaxyCloseTransition() {
+    if(!seedOverlayOpen||galaxyTransition==GalaxyTransitionState::Leaving) return;
+    pendingGalaxySeed=currentSystem.seed;
+    pendingGalaxyNode=selectedGalaxyNode;
+    galaxyCancelTransition=true;
     galaxyTransition=GalaxyTransitionState::Leaving;
     galaxyTransitionElapsed=0.0;
     SetSeedFieldFocus(false);
@@ -1018,14 +1058,15 @@ int FindHoveredGalaxyNode(int x,int y,int width,int height) {
 
 void ToggleSystemOverlay() {
     if(seedOverlayOpen) {
-        if(galaxyTransition!=GalaxyTransitionState::Leaving) BeginGalaxyWarp(currentSystem.seed,-1);
+        BeginGalaxyCloseTransition();
         return;
     }
     isDragging=false; isGuidingShip=false; SDL_CaptureMouse(SDL_FALSE);
+    galaxyReturnScreen=screenState;
+    galaxyReturnPaused=isPaused;
+    if(screenState==ScreenState::Playing) isPaused=true;
     if(!galaxySectorReady) RebuildGalaxySector();
-    selectedGalaxyNode=0;
-    for(std::size_t i=0;i<galaxySectorNodes.size();++i)
-        if(galaxySectorNodes[i].seed==currentSystem.seed){ selectedGalaxyNode=static_cast<int>(i); break; }
+    EnsureCurrentSystemNode();
     seedText=std::to_string(currentSystem.seed); seedStatus.clear();
     seedOverlayOpen=true;
     galaxyTransition=GalaxyTransitionState::Entering;
@@ -1039,6 +1080,10 @@ void UpdateGalaxyTransition(double deltaSeconds) {
     if(galaxyTransition==GalaxyTransitionState::Entering) {
         galaxyTransition=GalaxyTransitionState::None;
         galaxyTransitionElapsed=0.0;
+    } else if(galaxyCancelTransition) {
+        CloseSeedOverlay();
+        screenState=galaxyReturnScreen;
+        isPaused=galaxyReturnPaused;
     } else {
         const std::uint64_t destination=pendingGalaxySeed;
         galaxyTransition=GalaxyTransitionState::None;
@@ -1053,14 +1098,14 @@ bool HandleSystemKeyDown(SDL_Keycode key,Uint16 mod,bool isRepeat) {
         if(key==SDLK_BACKSPACE){ if(!seedText.empty()) seedText.pop_back(); seedStatus.clear(); }
         else if(isRepeat) {}
         else if(key==SDLK_RETURN||key==SDLK_KP_ENTER){ if(seedOverlayOpen) SubmitOverlaySeed(); else SetSeedFieldFocus(false); }
-        else if(key==SDLK_ESCAPE){ if(seedOverlayOpen) BeginGalaxyWarp(currentSystem.seed,-1); else SetSeedFieldFocus(false); }
+        else if(key==SDLK_ESCAPE){ if(seedOverlayOpen) BeginGalaxyCloseTransition(); else SetSeedFieldFocus(false); }
         else if(key==SDLK_v&&(mod&KMOD_CTRL)){
             char* clip=SDL_GetClipboardText();
             if(clip){ HandleSystemTextInput(clip); SDL_free(clip); }
         }
         return true;
     }
-    if(seedOverlayOpen&&!isRepeat&&key==SDLK_ESCAPE){ BeginGalaxyWarp(currentSystem.seed,-1); return true; }
+    if(seedOverlayOpen&&!isRepeat&&key==SDLK_ESCAPE){ BeginGalaxyCloseTransition(); return true; }
     return false;
 }
 void HandleSystemTextInput(const char* utf8Text) {
@@ -1129,7 +1174,7 @@ void DrawSystemOverlay(SDL_Renderer* renderer,TTF_Font* font,int width,int heigh
         }
     }
     if(!leaving) {
-        DrawMenuText(renderer,font,"SPIRAL GALAXY  //  72 STAR SYSTEMS",cx,28,{165,222,255,255});
+        DrawMenuText(renderer,font,"SPIRAL GALAXY  //  "+std::to_string(galaxySectorNodes.size())+" STAR SYSTEMS",cx,28,{165,222,255,255});
         DrawSmallButton(renderer,font,GalaxySolRect(),"RETURN TO SOL");
         DrawSmallButton(renderer,font,GalaxyRerollRect(width),"REROLL GALAXY");
         int hovered=FindHoveredGalaxyNode(menuMouseX,menuMouseY,width,height);
@@ -1160,7 +1205,7 @@ bool HandleSystemOverlayClick(int x,int y,int width,int height) {
         return true;
     }
     if(InRect(GalaxyRerollRect(width),x,y)) {
-        galaxySectorSalt=RandomSeed(); RebuildGalaxySector(); selectedGalaxyNode=0;
+        galaxySectorSalt=RandomSeed(); RebuildGalaxySector(); EnsureCurrentSystemNode();
         SetSeedFieldFocus(false); seedStatus.clear(); PlaySound(SoundEffect::UiClick); return true;
     }
     if(InRect(GalaxySolRect(),x,y)) {
