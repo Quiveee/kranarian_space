@@ -62,9 +62,186 @@ bool RouteSegmentHasClearance(const WorldPoint& a, const WorldPoint& b) {
     return true;
 }
 
-std::vector<WorldPoint> RoundRouteCorners(const std::vector<WorldPoint>& path) {
+
+double CruiseSpeedPerSimulationSecond() {
+    return std::max(40.0, SHIP_MOVE_SPEED * engineSpeedMultiplier *
+        advancedSettings.shipThrustSpeedMultiplier);
+}
+
+double MaximumTurnRatePerSimulationSecond() {
+    return std::max(0.05, SHIP_MAX_TURN_RATE *
+        advancedSettings.shipTurnRateMultiplier * shipTurnUpgradeMultiplier);
+}
+
+double CalculateMinimumTurningRadius() {
+    // The movement loop advances world distance and heading using the same
+    // simulation clock, so their ratio is the ship's physical turn radius.
+    return CruiseSpeedPerSimulationSecond() /
+           MaximumTurnRatePerSimulationSecond();
+}
+
+double NormalizeRouteAngle(double angle) {
+    return std::atan2(std::sin(angle), std::cos(angle));
+}
+
+double DistanceBetween(const WorldPoint& a, const WorldPoint& b) {
+    const double dx = b.x - a.x;
+    const double dz = b.z - a.z;
+    return std::sqrt(dx * dx + dz * dz);
+}
+
+WorldPoint PredictPlanetPosition(int planetIndex, double timeAhead) {
+    if (planetIndex < 0 || planetIndex >= activePlanetCount) return {0.0, 0.0};
+    const Planet& planet = planets[planetIndex];
+    const double predictedAngle = planet.angle + planet.speed * timeAhead * 60.0;
+    return {planet.orbitRadius * std::cos(predictedAngle),
+            planet.orbitRadius * std::sin(predictedAngle)};
+}
+
+void PredictRouteDestination(int destinationIndex, double timeAhead,
+                             WorldPoint& destination, WorldPoint& orbitCenter) {
+    if (destinationIndex == -1) {
+        if (currentSystem.binary && currentSystem.starCount > 0) {
+            const StarBody& star = currentSystem.stars[0];
+            const double angle = currentSystem.binaryAngle +
+                currentSystem.binarySpeed * timeAhead * 60.0 + star.phase;
+            destination = {star.orbitRadius * std::cos(angle),
+                           star.orbitRadius * std::sin(angle)};
+        } else {
+            destination = {0.0, 0.0};
+        }
+        orbitCenter = destination;
+        return;
+    }
+
+    if (IsMoonDestination(destinationIndex)) {
+        const int moonIndex = MoonIndexFromDestination(destinationIndex);
+        const int parent = DestinationParentPlanet(destinationIndex);
+        orbitCenter = PredictPlanetPosition(parent, timeAhead);
+        if (moonIndex < 0 || moonIndex >= activeMoonCount) {
+            destination = orbitCenter;
+            return;
+        }
+        const Moon& moon = moons[moonIndex];
+        const double moonAngle = moon.angle + moon.speed * timeAhead * 60.0;
+        destination = {
+            orbitCenter.x + moon.orbitRadius * std::cos(moonAngle),
+            orbitCenter.z + moon.orbitRadius * std::sin(moonAngle)
+        };
+        return;
+    }
+
+    if (destinationIndex >= 0 && destinationIndex < activePlanetCount) {
+        destination = PredictPlanetPosition(destinationIndex, timeAhead);
+        orbitCenter = destination;
+        return;
+    }
+    destination = {0.0, 0.0};
+    orbitCenter = destination;
+}
+
+double OrbitTravelDirection(int destinationIndex) {
+    double direction = 1.0;
+    if (IsMoonDestination(destinationIndex)) {
+        const int moonIndex = MoonIndexFromDestination(destinationIndex);
+        if (moonIndex >= 0 && moonIndex < activeMoonCount)
+            direction = moons[moonIndex].speed < 0.0 ? -1.0 : 1.0;
+    } else if (destinationIndex >= 0 && destinationIndex < activePlanetCount) {
+        direction = planets[destinationIndex].speed < 0.0 ? -1.0 : 1.0;
+    } else if (destinationIndex == -1 && currentSystem.binary) {
+        direction = currentSystem.binarySpeed < 0.0 ? -1.0 : 1.0;
+    }
+    return direction;
+}
+
+bool BuildInitialHeadingTangent(const std::vector<WorldPoint>& path,
+                                double minimumRadius,
+                                std::vector<WorldPoint>& alignedPath) {
+    if (path.size() < 2 || minimumRadius <= 1.0) return false;
+    const WorldPoint startPoint = path.front();
+    const WorldPoint firstGoal = path[1];
+    const double heading = shipHeading;
+    const double radius = minimumRadius;
+    double bestLength = std::numeric_limits<double>::infinity();
+    std::vector<WorldPoint> bestPath;
+
+    for (int turnSide = -1; turnSide <= 1; turnSide += 2) {
+        const WorldPoint center = {
+            startPoint.x - std::sin(heading) * radius * turnSide,
+            startPoint.z + std::cos(heading) * radius * turnSide
+        };
+        const double dx = firstGoal.x - center.x;
+        const double dz = firstGoal.z - center.z;
+        const double centerDistance = std::sqrt(dx * dx + dz * dz);
+        if (centerDistance <= radius + 0.01) continue;
+
+        const double centerAngle = std::atan2(dz, dx);
+        const double tangentOffset = std::acos(
+            std::max(-1.0, std::min(1.0, radius / centerDistance)));
+        const double startAngle = std::atan2(
+            startPoint.z - center.z, startPoint.x - center.x);
+
+        for (int tangentChoice = -1; tangentChoice <= 1; tangentChoice += 2) {
+            const double tangentAngle = centerAngle + tangentChoice * tangentOffset;
+            const WorldPoint tangentPoint = {
+                center.x + std::cos(tangentAngle) * radius,
+                center.z + std::sin(tangentAngle) * radius
+            };
+            const double lineX = firstGoal.x - tangentPoint.x;
+            const double lineZ = firstGoal.z - tangentPoint.z;
+            const double tangentX = turnSide > 0
+                ? -std::sin(tangentAngle) : std::sin(tangentAngle);
+            const double tangentZ = turnSide > 0
+                ? std::cos(tangentAngle) : -std::cos(tangentAngle);
+            if (lineX * tangentX + lineZ * tangentZ <= 0.0) continue;
+
+            double sweep = tangentAngle - startAngle;
+            if (turnSide > 0) {
+                while (sweep < 0.0) sweep += 2.0 * PI;
+            } else {
+                while (sweep > 0.0) sweep -= 2.0 * PI;
+            }
+            const double sweepMagnitude = std::abs(sweep);
+            const double arcLength = radius * sweepMagnitude;
+            if (arcLength >= bestLength) continue;
+
+            const int samples = std::max(2, static_cast<int>(
+                std::ceil(sweepMagnitude / (PI / 36.0))));
+            std::vector<WorldPoint> candidate;
+            candidate.reserve(static_cast<std::size_t>(samples) + path.size());
+            candidate.push_back(startPoint);
+            WorldPoint previous = startPoint;
+            bool clear = RoutePointHasClearance(startPoint);
+            for (int i = 1; clear && i <= samples; ++i) {
+                const double angle = startAngle + sweep *
+                    (static_cast<double>(i) / samples);
+                const WorldPoint point = {
+                    center.x + std::cos(angle) * radius,
+                    center.z + std::sin(angle) * radius
+                };
+                clear = RouteSegmentHasClearance(previous, point);
+                if (clear) candidate.push_back(point);
+                previous = point;
+            }
+            if (!clear || !RouteSegmentHasClearance(tangentPoint, firstGoal)) continue;
+            for (std::size_t i = 1; i < path.size(); ++i)
+                candidate.push_back(path[i]);
+            bestLength = arcLength;
+            bestPath.swap(candidate);
+        }
+    }
+
+    if (bestPath.empty()) return false;
+    alignedPath.swap(bestPath);
+    return true;
+}
+
+std::vector<WorldPoint> RoundRouteCorners(const std::vector<WorldPoint>& path,
+                                          double minimumRadius) {
     if (path.size() < 3) return path;
-    const double maxSegmentTurn = advancedSettings.maxAutopilotPathCornerAngleDegrees * PI / 180.0;
+    const double maxSegmentTurn = std::max(5.0,
+        std::min(120.0, advancedSettings.maxAutopilotPathCornerAngleDegrees)) *
+        PI / 180.0;
     std::vector<WorldPoint> rounded;
     rounded.reserve(path.size() * 3);
     rounded.push_back(path.front());
@@ -81,24 +258,28 @@ std::vector<WorldPoint> RoundRouteCorners(const std::vector<WorldPoint>& path) {
         const double outLength = std::sqrt(outX * outX + outZ * outZ);
         if (inLength < 0.001 || outLength < 0.001) continue;
 
-        const double ux = inX / inLength;
-        const double uz = inZ / inLength;
-        const double vx = outX / outLength;
-        const double vz = outZ / outLength;
+        const double ux = inX / inLength, uz = inZ / inLength;
+        const double vx = outX / outLength, vz = outZ / outLength;
         const double cross = ux * vz - uz * vx;
         const double dot = std::max(-1.0, std::min(1.0, ux * vx + uz * vz));
         const double turn = std::atan2(cross, dot);
         const double absTurn = std::abs(turn);
-        if (absTurn < 0.015 || absTurn > PI - 0.015) {
+        if (absTurn < 0.012 || absTurn > PI - 0.015) {
             rounded.push_back(corner);
             continue;
         }
 
         const double tangent = std::tan(absTurn * 0.5);
-        double trim = std::min(18.0 * tangent,
-            std::min(inLength, outLength) * 0.42);
+        if (tangent < 1e-5) {
+            rounded.push_back(corner);
+            continue;
+        }
+        const double requestedTrim = minimumRadius * tangent;
+        double trim = std::min(requestedTrim,
+            std::min(inLength, outLength) * 0.44);
         bool accepted = false;
-        for (int attempt = 0; attempt < 14 && trim > 0.0005; ++attempt) {
+
+        for (int attempt = 0; attempt < 12 && trim > 0.0005; ++attempt) {
             const WorldPoint entry = {corner.x - ux * trim, corner.z - uz * trim};
             const WorldPoint exit = {corner.x + vx * trim, corner.z + vz * trim};
             const double radius = trim / tangent;
@@ -107,7 +288,8 @@ std::vector<WorldPoint> RoundRouteCorners(const std::vector<WorldPoint>& path) {
                 entry.x - uz * side * radius,
                 entry.z + ux * side * radius
             };
-            const double startAngle = std::atan2(entry.z - center.z, entry.x - center.x);
+            const double startAngle = std::atan2(
+                entry.z - center.z, entry.x - center.x);
             const int samples = std::max(2, static_cast<int>(
                 std::ceil(absTurn / (maxSegmentTurn * 0.5))));
             std::vector<WorldPoint> arc;
@@ -123,7 +305,6 @@ std::vector<WorldPoint> RoundRouteCorners(const std::vector<WorldPoint>& path) {
             bool clear = RouteSegmentHasClearance(rounded.back(), arc.front());
             for (std::size_t j = 1; clear && j < arc.size(); ++j)
                 clear = RouteSegmentHasClearance(arc[j - 1], arc[j]);
-            // Use the analytical tangent endpoint to avoid accumulated arc error.
             if (clear) {
                 const double endDx = arc.back().x - exit.x;
                 const double endDz = arc.back().z - exit.z;
@@ -132,24 +313,35 @@ std::vector<WorldPoint> RoundRouteCorners(const std::vector<WorldPoint>& path) {
             }
             if (clear) {
                 for (const WorldPoint& point : arc) {
-                    const double dx = point.x - rounded.back().x;
-                    const double dz = point.z - rounded.back().z;
-                    if (dx * dx + dz * dz > 1e-8) rounded.push_back(point);
+                    if (DistanceBetween(point, rounded.back()) > 1e-7)
+                        rounded.push_back(point);
                 }
                 accepted = true;
                 break;
             }
-            trim *= 0.55;
+            trim *= 0.72;
         }
         if (!accepted) rounded.push_back(corner);
     }
 
-    if (rounded.empty() ||
-        (rounded.back().x != path.back().x || rounded.back().z != path.back().z))
+    if (rounded.empty() || DistanceBetween(rounded.back(), path.back()) > 1e-5)
         rounded.push_back(path.back());
     return rounded;
 }
+
+double RouteCircumradius(const WorldPoint& a, const WorldPoint& b,
+                         const WorldPoint& c) {
+    const double ab = DistanceBetween(a, b);
+    const double bc = DistanceBetween(b, c);
+    const double ca = DistanceBetween(c, a);
+    const double twiceArea = std::abs(
+        (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x));
+    if (twiceArea < 1e-5) return std::numeric_limits<double>::infinity();
+    return (ab * bc * ca) / (2.0 * twiceArea);
 }
+
+}
+
 
 bool ShipTouchesCircle(double centerX, double centerZ, double radius) {
     const double dx = shipPosition.x - centerX;
@@ -255,55 +447,140 @@ double DestinationRadius(int destinationIndex) {
     return 1.0;
 }
 
+
 bool RecalculateDestinationRoute() {
     if (routePlanetIndex < -1 || routePlanetIndex >= DESTINATION_COUNT) return false;
-    const WorldPoint destination = DestinationWorldPosition(routePlanetIndex);
 
-    // Prefer approaching a planet from its Sun-facing-outward side. A direct
-    // line from the ship can put Mercury's approach point inside the Sun's
-    // safety zone, so try alternate points around the destination if needed.
+    routeMinimumTurningRadius = CalculateMinimumTurningRadius();
+    const double cruiseSpeed = CruiseSpeedPerSimulationSecond();
+    WorldPoint liveDestination = DestinationWorldPosition(routePlanetIndex);
+    WorldPoint ignoredCenter = liveDestination;
+    PredictRouteDestination(routePlanetIndex, 0.0, liveDestination, ignoredCenter);
+
+    double estimate = DistanceBetween(shipPosition, liveDestination) /
+                      std::max(80.0, cruiseSpeed * 0.78);
+    estimate = std::max(0.0, std::min(15.0, estimate));
+    WorldPoint destination = liveDestination;
+    WorldPoint orbitCenter = ignoredCenter;
+    for (int iteration = 0; iteration < 2; ++iteration) {
+        PredictRouteDestination(routePlanetIndex, estimate, destination, orbitCenter);
+        estimate = DistanceBetween(shipPosition, destination) /
+                   std::max(80.0, cruiseSpeed * 0.78);
+        estimate = std::max(0.0, std::min(15.0, estimate));
+    }
+    PredictRouteDestination(routePlanetIndex, estimate, destination, orbitCenter);
+
     double preferredAngle = 0.0;
-    WorldPoint orbitCenter = destination;
-    int parentPlanet = -1;
     if (IsMoonDestination(routePlanetIndex)) {
-        parentPlanet = DestinationParentPlanet(routePlanetIndex);
-        orbitCenter = PlanetWorldPosition(parentPlanet);
-        const WorldPoint moonOffset = {destination.x - orbitCenter.x,
-                                       destination.z - orbitCenter.z};
-        preferredAngle = std::atan2(moonOffset.z, moonOffset.x);
+        preferredAngle = std::atan2(destination.z - orbitCenter.z,
+                                    destination.x - orbitCenter.x);
     } else if (routePlanetIndex == -1) {
-        preferredAngle = std::atan2(shipPosition.z, shipPosition.x);
+        preferredAngle = std::atan2(shipPosition.z - orbitCenter.z,
+                                    shipPosition.x - orbitCenter.x);
     } else {
-        preferredAngle = std::atan2(destination.z, destination.x);
-        parentPlanet = routePlanetIndex;
+        preferredAngle = std::atan2(orbitCenter.z, orbitCenter.x);
     }
 
     const double approachDistance = SafeOrbitRadiusForDestination(routePlanetIndex);
-    const double angleStep = 2.0 * PI / 16.0;
-    const int offsets[16] = {0, 1, -1, 2, -2, 3, -3, 4,
-                             -4, 5, -5, 6, -6, 7, -7, 8};
+    const double orbitDirection = OrbitTravelDirection(routePlanetIndex);
+    const double tangentLead = std::max(75.0, routeMinimumTurningRadius * 0.58);
+    const double angleStep = 2.0 * PI / 24.0;
+    const int offsets[24] = {
+        0,1,-1,2,-2,3,-3,4,-4,5,-5,6,-6,7,-7,8,-8,9,-9,10,-10,11,-11,12
+    };
 
-    std::vector<WorldPoint> updatedRoute;
-    bool foundRoute = false;
-    for (int candidate = 0; candidate < 16; ++candidate) {
+    std::vector<WorldPoint> bestRoute;
+    WorldPoint bestApproachDirection = {1.0, 0.0};
+    double bestCost = std::numeric_limits<double>::infinity();
+
+    for (int candidate = 0; candidate < 24; ++candidate) {
         const double angle = preferredAngle + offsets[candidate] * angleStep;
-        const WorldPoint candidateDirection = {std::cos(angle), std::sin(angle)};
-        const WorldPoint goal = {
-            orbitCenter.x + candidateDirection.x * approachDistance,
-            orbitCenter.z + candidateDirection.z * approachDistance
+        const WorldPoint radial = {std::cos(angle), std::sin(angle)};
+        const WorldPoint tangent = {
+            -std::sin(angle) * orbitDirection,
+             std::cos(angle) * orbitDirection
         };
-        if (FindSafeRoute(shipPosition, goal, routePlanetIndex, updatedRoute)) {
-            routeApproachDirection = candidateDirection;
-            foundRoute = true;
-            break;
+        const WorldPoint orbitEntry = {
+            orbitCenter.x + radial.x * approachDistance,
+            orbitCenter.z + radial.z * approachDistance
+        };
+        // The staging point lies on the orbit's tangent, so the final leg
+        // glides into the safe orbit without a radial braking manoeuvre.
+        const WorldPoint tangentStaging = {
+            orbitEntry.x - tangent.x * tangentLead,
+            orbitEntry.z - tangent.z * tangentLead
+        };
+        if (!RoutePointHasClearance(tangentStaging) ||
+            !RouteSegmentHasClearance(tangentStaging, orbitEntry)) continue;
+
+        std::vector<WorldPoint> rawRoute;
+        if (!FindSafeRoute(shipPosition, tangentStaging, routePlanetIndex, rawRoute) ||
+            rawRoute.size() < 2) continue;
+        rawRoute.push_back(orbitEntry);
+
+        std::vector<WorldPoint> headingAligned;
+        if (!BuildInitialHeadingTangent(rawRoute, routeMinimumTurningRadius,
+                                        headingAligned)) {
+            headingAligned.swap(rawRoute);
+        }
+        std::vector<WorldPoint> candidateRoute =
+            RoundRouteCorners(headingAligned, routeMinimumTurningRadius);
+        if (candidateRoute.size() < 2) continue;
+
+        double routeLength = 0.0;
+        for (std::size_t i = 1; i < candidateRoute.size(); ++i)
+            routeLength += DistanceBetween(candidateRoute[i - 1], candidateRoute[i]);
+        const double entryHeading = std::atan2(tangent.z, tangent.x);
+        const double alignmentPenalty =
+            std::abs(NormalizeRouteAngle(entryHeading - shipHeading)) * 8.0;
+        const double candidateCost = routeLength + alignmentPenalty;
+        if (candidateCost < bestCost) {
+            bestCost = candidateCost;
+            bestApproachDirection = radial;
+            bestRoute.swap(candidateRoute);
         }
     }
-    if (!foundRoute) return false;
 
-    updatedRoute = RoundRouteCorners(updatedRoute);
-    routeWaypoints.swap(updatedRoute);
+    if (bestRoute.empty()) return false;
+
+    // Small orbital prediction changes are absorbed by easing only the final
+    // route samples. The ship keeps its current racing line rather than
+    // replacing the whole path on every moving-body update.
+    if (autopilotEnabled && routeWaypoints.size() >= 4) {
+        const WorldPoint oldGoal = routeWaypoints.back();
+        const WorldPoint newGoal = bestRoute.back();
+        const double drift = DistanceBetween(oldGoal, newGoal);
+        if (drift < std::max(42.0, routeMinimumTurningRadius * 0.24)) {
+            const double dx = (newGoal.x - oldGoal.x) * 0.28;
+            const double dz = (newGoal.z - oldGoal.z) * 0.28;
+            const std::size_t count = routeWaypoints.size();
+            const std::size_t startIndex = count > 4 ? count - 4 : 1;
+            for (std::size_t i = startIndex; i < count; ++i) {
+                const double blend = static_cast<double>(i - startIndex + 1) /
+                                     static_cast<double>(count - startIndex);
+                routeWaypoints[i].x += dx * blend;
+                routeWaypoints[i].z += dz * blend;
+            }
+            const double blendX = routeApproachDirection.x * 0.68 +
+                                  bestApproachDirection.x * 0.32;
+            const double blendZ = routeApproachDirection.z * 0.68 +
+                                  bestApproachDirection.z * 0.32;
+            const double blendLength = std::sqrt(blendX * blendX + blendZ * blendZ);
+            if (blendLength > 1e-5)
+                routeApproachDirection = {blendX / blendLength, blendZ / blendLength};
+            routeOrbitDirection = orbitDirection;
+            routeReplanElapsed = 0.0;
+            return true;
+        }
+    }
+
+    routeWaypoints.swap(bestRoute);
+    routeApproachDirection = bestApproachDirection;
+    routeOrbitDirection = orbitDirection;
     routeWaypointIndex = routeWaypoints.size() > 1 ? 1 : 0;
+    routeLookaheadDistance = std::max(60.0, routeMinimumTurningRadius * 0.52);
     routeReplanElapsed = 0.0;
+    autopilotThrottle = 0.35;
     if (routeWaypointIndex < routeWaypoints.size())
         shipTarget = routeWaypoints[routeWaypointIndex];
     return true;
@@ -494,45 +771,147 @@ void RequestAutopilot() {
     StartNavigationToDestination(selectedDestinationIndex);
 }
 
+
 void UpdateAutopilotTarget(double realDeltaSeconds) {
     if (!autopilotEnabled || routePlanetIndex < -1 ||
-        routePlanetIndex >= DESTINATION_COUNT) return;
+        routePlanetIndex >= DESTINATION_COUNT || routeWaypoints.size() < 2) return;
 
-    // Planet positions change while the ship is en route. Re-run A* at most
-    // once per real second, using the ship's latest position and body locations.
     routeReplanElapsed += realDeltaSeconds;
-    if (routeReplanElapsed >= 1.0) {
-        if (!RecalculateDestinationRoute()) {
+    if (routeReplanElapsed >= 0.85) {
+        // A moving intercept is refreshed frequently, but RecalculateDestinationRoute
+        // blends modest target drift into the endpoint instead of hard-resetting.
+        if (!RecalculateDestinationRoute() && routeWaypoints.size() < 2) {
             autopilotEnabled = false;
             routeStatus = "Route blocked - click the destination to try again";
             return;
         }
     }
 
-    while (routeWaypointIndex < routeWaypoints.size()) {
-        const WorldPoint& waypoint = routeWaypoints[routeWaypointIndex];
-        const double dx = waypoint.x - shipPosition.x;
-        const double dz = waypoint.z - shipPosition.z;
-        if (dx * dx + dz * dz > 16.0) break;
-        ++routeWaypointIndex;
+    const std::size_t lastSegment = routeWaypoints.size() - 2;
+    const std::size_t firstSegment = routeWaypointIndex > 0
+        ? std::min(routeWaypointIndex - 1, lastSegment) : 0;
+    double nearestDistanceSquared = std::numeric_limits<double>::infinity();
+    std::size_t nearestSegment = firstSegment;
+    double nearestT = 0.0;
+    WorldPoint nearestPoint = routeWaypoints[firstSegment];
+
+    for (std::size_t i = firstSegment; i <= lastSegment; ++i) {
+        const WorldPoint& a = routeWaypoints[i];
+        const WorldPoint& b = routeWaypoints[i + 1];
+        const double dx = b.x - a.x;
+        const double dz = b.z - a.z;
+        const double lengthSquared = dx * dx + dz * dz;
+        const double t = lengthSquared > 1e-8
+            ? std::max(0.0, std::min(1.0,
+                ((shipPosition.x - a.x) * dx +
+                 (shipPosition.z - a.z) * dz) / lengthSquared))
+            : 0.0;
+        const WorldPoint projected = {a.x + dx * t, a.z + dz * t};
+        const double ex = projected.x - shipPosition.x;
+        const double ez = projected.z - shipPosition.z;
+        const double distanceSquared = ex * ex + ez * ez;
+        if (distanceSquared < nearestDistanceSquared) {
+            nearestDistanceSquared = distanceSquared;
+            nearestSegment = i;
+            nearestT = t;
+            nearestPoint = projected;
+        }
     }
 
-    if (routeWaypointIndex >= routeWaypoints.size()) {
-        const WorldPoint orbitCenter = DestinationOrbitCenter(routePlanetIndex);
-        const double dx = shipPosition.x - orbitCenter.x;
-        const double dz = shipPosition.z - orbitCenter.z;
-        const double distance = std::sqrt(dx * dx + dz * dz);
-        const double orbitRadius = SafeOrbitRadiusForDestination(routePlanetIndex);
-        if (std::abs(distance - orbitRadius) <= 14.0) {
-            EnterDestinationOrbit();
-            return;
+    routeWaypointIndex = std::max(routeWaypointIndex,
+        std::min(routeWaypoints.size() - 1, nearestSegment + 1));
+
+    const double cruiseSpeed = CruiseSpeedPerSimulationSecond();
+    const double minimumRadius = std::max(1.0, routeMinimumTurningRadius);
+    routeLookaheadDistance = std::max(55.0, std::min(260.0,
+        std::max(minimumRadius * 0.50, cruiseSpeed * 0.15)));
+
+    double remainingLookahead = routeLookaheadDistance;
+    WorldPoint lookaheadPoint = nearestPoint;
+    double segmentRemaining = DistanceBetween(
+        nearestPoint, routeWaypoints[nearestSegment + 1]);
+    if (segmentRemaining > remainingLookahead) {
+        const WorldPoint& end = routeWaypoints[nearestSegment + 1];
+        const double t = remainingLookahead / segmentRemaining;
+        lookaheadPoint = {
+            nearestPoint.x + (end.x - nearestPoint.x) * t,
+            nearestPoint.z + (end.z - nearestPoint.z) * t
+        };
+        remainingLookahead = 0.0;
+    } else {
+        lookaheadPoint = routeWaypoints[nearestSegment + 1];
+        remainingLookahead -= segmentRemaining;
+        for (std::size_t i = nearestSegment + 1;
+             i + 1 < routeWaypoints.size() && remainingLookahead > 0.0; ++i) {
+            const WorldPoint& a = routeWaypoints[i];
+            const WorldPoint& b = routeWaypoints[i + 1];
+            const double length = DistanceBetween(a, b);
+            if (length > remainingLookahead && length > 1e-6) {
+                const double t = remainingLookahead / length;
+                lookaheadPoint = {
+                    a.x + (b.x - a.x) * t,
+                    a.z + (b.z - a.z) * t
+                };
+                remainingLookahead = 0.0;
+                break;
+            }
+            lookaheadPoint = b;
+            remainingLookahead -= length;
         }
-        // The moving target may have shifted just as the ship reached the old
-        // route end; replan immediately rather than stopping short.
-        routeReplanElapsed = 1.0;
-        return;
     }
-    shipTarget = routeWaypoints[routeWaypointIndex];
+    shipTarget = lookaheadPoint;
+
+    double smallestCurveRadius = std::numeric_limits<double>::infinity();
+    const std::size_t curvatureEnd = std::min(
+        routeWaypoints.size() - 1, nearestSegment + 10);
+    for (std::size_t i = std::max<std::size_t>(1, nearestSegment);
+         i < curvatureEnd; ++i) {
+        const double radius = RouteCircumradius(
+            routeWaypoints[i - 1], routeWaypoints[i], routeWaypoints[i + 1]);
+        smallestCurveRadius = std::min(smallestCurveRadius, radius);
+    }
+
+    double targetThrottle = 1.0;
+    if (std::isfinite(smallestCurveRadius)) {
+        // The route's curve radius is a speed limit: at a tighter curve the
+        // ship slows so v/omega never exceeds the available path curvature.
+        targetThrottle = std::min(targetThrottle,
+            std::max(0.24, smallestCurveRadius / minimumRadius));
+    }
+
+    const double steerDx = shipTarget.x - shipPosition.x;
+    const double steerDz = shipTarget.z - shipPosition.z;
+    const double desiredHeading = std::atan2(steerDz, steerDx);
+    const double headingError = std::abs(NormalizeRouteAngle(desiredHeading - shipHeading));
+    if (headingError > 1.25)
+        targetThrottle = std::min(targetThrottle, 0.42);
+    else if (headingError > 0.78)
+        targetThrottle = std::min(targetThrottle, 0.68);
+
+    const WorldPoint& routeEnd = routeWaypoints.back();
+    const double distanceToEnd = DistanceBetween(shipPosition, routeEnd);
+    const double terminalScale = std::max(0.32,
+        std::min(1.0, distanceToEnd / std::max(55.0, routeLookaheadDistance)));
+    targetThrottle = std::min(targetThrottle, terminalScale);
+
+    // Brake earlier than acceleration: throttle changes are eased so the
+    // ship settles into a corner and regains cruise smoothly on the exit.
+    const double response = targetThrottle < autopilotThrottle ? 4.6 : 1.25;
+    const double blend = 1.0 - std::exp(-response * realDeltaSeconds);
+    autopilotThrottle += (targetThrottle - autopilotThrottle) * blend;
+    autopilotThrottle = std::max(0.24, std::min(1.0, autopilotThrottle));
+
+    const WorldPoint orbitCenter = DestinationOrbitCenter(routePlanetIndex);
+    const double dx = shipPosition.x - orbitCenter.x;
+    const double dz = shipPosition.z - orbitCenter.z;
+    const double radialDistance = std::sqrt(dx * dx + dz * dz);
+    const double orbitRadius = SafeOrbitRadiusForDestination(routePlanetIndex);
+    const double entryTolerance = std::max(24.0, minimumRadius * 0.045);
+    if (distanceToEnd <= entryTolerance &&
+        std::abs(radialDistance - orbitRadius) <= std::max(26.0, entryTolerance)) {
+        EnterDestinationOrbit();
+        autopilotThrottle = 1.0;
+    }
 }
 
 void UpdateShipOrbit(double simulationDelta) {
@@ -609,6 +988,10 @@ void RepairShip() {
     routeWaypoints.clear();
     routeWaypointIndex = 0;
     routeReplanElapsed = 0.0;
+    routeMinimumTurningRadius = CalculateMinimumTurningRadius();
+    routeLookaheadDistance = 80.0;
+    autopilotThrottle = 1.0;
+    routeOrbitDirection = 1.0;
     isGuidingShip = false;
     lockedEnemyIndex = -1;
     scanningMoonIndex = -1;
