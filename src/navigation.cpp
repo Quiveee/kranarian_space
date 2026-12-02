@@ -411,27 +411,32 @@ void UpdateRadarMissilePreview(double realDeltaSeconds) {
     }
 
     std::vector<WorldPoint> route;
-    if (!FindSafeRoute(shipPosition, staging, -2, route) || route.empty()) {
-        // For a nearby lock, retain a straight preview only when the direct
-        // terminal corridor is clear of every non-target celestial body.
-        if (MissilePathPointHasClearance(staging.x, staging.z, targetMoonIndex) &&
-            MissilePathPointHasClearance(shipPosition.x, shipPosition.z, -1)) {
-            route.push_back(shipPosition);
-            route.push_back(staging);
-        } else {
-            return;
-        }
-    }
+    // Never substitute a direct line when A* cannot find a safe route: the
+    // preview should never promise a path that clips an intervening body.
+    if (!FindSafeRoute(shipPosition, staging, -2, route) || route.empty())
+        return;
 
     radarMissilePreviewPath = SmoothPathForDisplay(route, 1);
-    if (radarLockedType == RadarTargetType::Moon) {
-        // The last segment intentionally terminates at the selected moon;
-        // the A* path itself stops at its safe near-side staging point.
-        if (radarMissilePreviewPath.empty() ||
-            DistanceBetween(radarMissilePreviewPath.back(), target) > targetRadius * 0.15)
-            radarMissilePreviewPath.push_back(target);
-    } else if (radarLockedType == RadarTargetType::EnemyShip) {
-        radarMissilePreviewPath.push_back(target);
+    if (radarLockedType == RadarTargetType::Moon &&
+        !radarMissilePreviewPath.empty()) {
+        // Show the terminal strike only if the entire staging-to-surface leg
+        // remains clear of stars, planets and all non-target moons.
+        const WorldPoint last = radarMissilePreviewPath.back();
+        const double dx = target.x - last.x;
+        const double dz = target.z - last.z;
+        const double length = std::sqrt(dx * dx + dz * dz);
+        const int samples = std::max(1, static_cast<int>(std::ceil(length / 5.0)));
+        bool terminalLegClear = true;
+        for (int i = 1; i <= samples; ++i) {
+            const double t = static_cast<double>(i) / samples;
+            if (!MissilePathPointHasClearance(last.x + dx * t,
+                                              last.z + dz * t,
+                                              targetMoonIndex)) {
+                terminalLegClear = false;
+                break;
+            }
+        }
+        if (terminalLegClear) radarMissilePreviewPath.push_back(target);
     }
 }
 
