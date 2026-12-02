@@ -640,7 +640,7 @@ void UpdateMissileReload(double realDeltaSeconds) {
         kr1EReloadTimer = std::max(0.0, kr1EReloadTimer - realDeltaSeconds);
         if (kr1EReloadTimer <= 0.0) {
             ++kr1EAmmo;
-            if (kr1EAmmo < kr1EMaxAmmo) kr1EReloadTimer = 12.0;
+            if (kr1EAmmo < kr1EMaxAmmo) kr1EReloadTimer = 8.0;
         }
     } else kr1EReloadTimer = 0.0;
 
@@ -649,7 +649,7 @@ void UpdateMissileReload(double realDeltaSeconds) {
         kr1BReloadTimer = std::max(0.0, kr1BReloadTimer - realDeltaSeconds);
         if (kr1BReloadTimer <= 0.0) {
             ++kr1BAmmo;
-            if (kr1BAmmo < kr1BMaxAmmo) kr1BReloadTimer = 15.0;
+            if (kr1BAmmo < kr1BMaxAmmo) kr1BReloadTimer = 8.0;
         }
     } else kr1BReloadTimer = 0.0;
 }
