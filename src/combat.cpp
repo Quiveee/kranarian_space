@@ -560,6 +560,22 @@ bool MissileTouchesCelestial(const WorldPoint& point, int targetMoonIndex,
     return false;
 }
 
+
+bool MissileSegmentClear(const WorldPoint& from, const WorldPoint& to,
+                         int exemptMoonIndex) {
+    const double dx = to.x - from.x;
+    const double dz = to.z - from.z;
+    const double length = std::sqrt(dx * dx + dz * dz);
+    const int samples = std::max(1, static_cast<int>(std::ceil(length / 5.0)));
+    for (int i = 1; i <= samples; ++i) {
+        const double t = static_cast<double>(i) / samples;
+        if (!MissilePathPointHasClearance(from.x + dx * t,
+                                          from.z + dz * t,
+                                          exemptMoonIndex)) return false;
+    }
+    return true;
+}
+
 void AwardKr1BSeismicImpact(int moonIndex, const WorldPoint& impact) {
     if (moonIndex < 0 || moonIndex >= activeMoonCount) return;
     const std::string moonName = moons[moonIndex].name;
@@ -662,7 +678,7 @@ double RadarLockedRange() {
     const WorldPoint target = RadarLockedTargetPosition();
     const double dx = target.x - shipPosition.x;
     const double dz = target.z - shipPosition.z;
-    return std::sqrt(dx * dx + dz * dz) * 1000.0;
+    return std::sqrt(dx * dx + dz * dz);
 }
 
 double RadarLockedClosureRate() {
@@ -808,7 +824,11 @@ void UpdateGuidedMissiles(double realDeltaSeconds) {
         // every other planet, moon and stellar clearance remains an obstacle.
         if (missile.variant == MissileVariant::Kr1B &&
             targetDistance <= targetRadius + 64.0 &&
-            MissilePathPointHasClearance(target.x, target.z, missile.targetIndex))
+            MissileSegmentClear(missile.position, target, missile.targetIndex))
+            aimPoint = target;
+        else if (missile.variant == MissileVariant::Kr1E &&
+                 targetDistance <= targetRadius + 60.0 &&
+                 MissileSegmentClear(missile.position, target, -1))
             aimPoint = target;
 
         const double desiredHeading = std::atan2(
