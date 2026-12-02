@@ -5,6 +5,7 @@
 #include "solar_system/pathfinding.h"
 #include "solar_system/save.h"
 #include "settings.h"
+#include "solar_system/upgrades.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -180,18 +181,20 @@ void RegisterImpact(int bodyId, double centerX, double centerZ, double radius) {
     PlaySound(SoundEffect::Impact);
 
     if (advancedSettings.sandboxGodMode) {
-        shipHealth = 3;
+        shipHealth = shipMaxHealth;
         routeStatus = "SANDBOX GOD MODE: impact ignored";
         return;
     }
     if (bodyId == -1) {
-        shipHealth = 0; // Touching the Sun destroys the ship immediately.
+        // The Sun remains lethal and bypasses the deflector shield.
+        ApplyShipDamage(shipMaxHealth, true);
         routeStatus = "The ship hit the Sun! Press R to repair";
     } else {
-        shipHealth = std::max(0, shipHealth - 1);
-        routeStatus = shipHealth > 0
-            ? "Impact! Hull integrity reduced"
-            : "Ship destroyed! Press R to repair";
+        const int hullDamage = ApplyShipDamage(1);
+        routeStatus = hullDamage == 0
+            ? "Deflector shield absorbed impact"
+            : (shipHealth > 0 ? "Impact! Hull integrity reduced"
+                              : "Ship destroyed! Press R to repair");
     }
     if (shipHealth <= 0) {
         autopilotEnabled = false;
@@ -311,9 +314,11 @@ void AwardDestinationDiscovery(int destinationIndex) {
     if (rewardIndex < 0 || rewardIndex >= DISCOVERY_COUNT || rewardClaimed[rewardIndex]) return;
     rewardClaimed[rewardIndex] = true;
     score += 10;
-    coins += 3;
+    const int discoveryCoins = 3 + bountyDiscoveryMagnetUpgradeLevel;
+    coins += discoveryCoins;
     const std::string objectName = DestinationName(destinationIndex);
-    journalEntries.push_back(objectName + "  |  +10 score  |  +3 coins");
+    journalEntries.push_back(objectName + "  |  +10 score  |  +" +
+                             std::to_string(discoveryCoins) + " coins");
     SpawnRewardBurst(shipPosition.x, shipPosition.z);
     ArrivalEffect effect;
     const WorldPoint center = DestinationWorldPosition(destinationIndex);
@@ -377,7 +382,8 @@ void EnterDestinationOrbit() {
 void UpdateMoonScan(double realDeltaSeconds) {
     if (scanningMoonIndex < 0 || scanningMoonIndex >= activeMoonCount ||
         moonScanComplete || isPaused) return;
-    moonScanElapsed = std::min(MOON_SCAN_SECONDS, moonScanElapsed + realDeltaSeconds);
+    moonScanElapsed = std::min(MOON_SCAN_SECONDS,
+        moonScanElapsed + realDeltaSeconds * scanSpeedMultiplier);
     const int percent = static_cast<int>(100.0 * moonScanElapsed / MOON_SCAN_SECONDS);
     routeStatus = std::string("Scanning ") + moons[scanningMoonIndex].name + "... " +
                   std::to_string(percent) + "%";
@@ -413,7 +419,8 @@ void StartNavigationToDestination(int destinationIndex) {
         const double moonDistance = std::sqrt(moonDx * moonDx + moonDz * moonDz);
         const bool orbitingParent = orbitingDestination && routePlanetIndex == parentPlanet;
         const bool withinScanRange = moonDistance <=
-            std::max(48.0, moons[moonIndex].baseSize * 6.0 + 24.0);
+            std::max(48.0, moons[moonIndex].baseSize * 6.0 + 24.0) *
+            scanRangeMultiplier;
 
         if (rewardClaimed[rewardIndex]) {
             selectedDestinationIndex = destinationIndex;
@@ -582,7 +589,9 @@ void UpdateShipBoost(double realDeltaSeconds) {
 }
 
 void RepairShip() {
-    shipHealth = 3;
+    shipHealth = shipMaxHealth;
+    shipShield = shipMaxShield;
+    shieldRegenDelaySeconds = 0.0;
     shipPosition = initialShipPosition;
     shipTarget = initialShipPosition;
     shipHeading = 0.0;
