@@ -361,6 +361,80 @@ bool MissilePathPointHasClearance(double x, double z, int targetMoonIndex) {
     return clearance > 0.0;
 }
 
+
+void UpdateRadarMissilePreview(double realDeltaSeconds) {
+    static double refreshElapsed = 0.0;
+    static RadarTargetType previousType = RadarTargetType::None;
+    static int previousIndex = -1;
+    if (!radarActive || radarLockedType == RadarTargetType::None) {
+        radarMissilePreviewPath.clear();
+        refreshElapsed = 0.0;
+        previousType = RadarTargetType::None;
+        previousIndex = -1;
+        return;
+    }
+
+    const bool targetChanged = radarLockedType != previousType ||
+                               radarLockedIndex != previousIndex;
+    refreshElapsed += std::max(0.0, realDeltaSeconds);
+    if (!targetChanged && refreshElapsed < 0.22) return;
+    refreshElapsed = 0.0;
+    previousType = radarLockedType;
+    previousIndex = radarLockedIndex;
+    radarMissilePreviewPath.clear();
+
+    WorldPoint target = {0.0, 0.0};
+    WorldPoint staging = target;
+    int targetMoonIndex = -1;
+    double targetRadius = 0.0;
+    if (radarLockedType == RadarTargetType::EnemyShip) {
+        if (radarLockedIndex < 0 ||
+            radarLockedIndex >= static_cast<int>(enemyShips.size()) ||
+            !enemyShips[static_cast<std::size_t>(radarLockedIndex)].active) return;
+        const EnemyShip& enemy = enemyShips[static_cast<std::size_t>(radarLockedIndex)];
+        target = enemy.position;
+        targetRadius = enemy.radius;
+    } else if (radarLockedType == RadarTargetType::Moon) {
+        if (radarLockedIndex < 0 || radarLockedIndex >= activeMoonCount) return;
+        targetMoonIndex = radarLockedIndex;
+        const Moon& moon = moons[targetMoonIndex];
+        target = MoonWorldPosition(targetMoonIndex);
+        targetRadius = moon.baseSize;
+        const double dx = target.x - shipPosition.x;
+        const double dz = target.z - shipPosition.z;
+        const double distance = std::max(1e-6, std::sqrt(dx * dx + dz * dz));
+        const double stagingDistance = targetRadius + 34.0;
+        staging = {target.x - dx / distance * stagingDistance,
+                   target.z - dz / distance * stagingDistance};
+    } else {
+        return;
+    }
+
+    std::vector<WorldPoint> route;
+    if (!FindSafeRoute(shipPosition, staging, -2, route) || route.empty()) {
+        // For a nearby lock, retain a straight preview only when the direct
+        // terminal corridor is clear of every non-target celestial body.
+        if (MissilePathPointHasClearance(staging.x, staging.z, targetMoonIndex) &&
+            MissilePathPointHasClearance(shipPosition.x, shipPosition.z, -1)) {
+            route.push_back(shipPosition);
+            route.push_back(staging);
+        } else {
+            return;
+        }
+    }
+
+    radarMissilePreviewPath = SmoothPathForDisplay(route, 1);
+    if (radarLockedType == RadarTargetType::Moon) {
+        // The last segment intentionally terminates at the selected moon;
+        // the A* path itself stops at its safe near-side staging point.
+        if (radarMissilePreviewPath.empty() ||
+            DistanceBetween(radarMissilePreviewPath.back(), target) > targetRadius * 0.15)
+            radarMissilePreviewPath.push_back(target);
+    } else if (radarLockedType == RadarTargetType::EnemyShip) {
+        radarMissilePreviewPath.push_back(target);
+    }
+}
+
 bool ShipTouchesCircle(double centerX, double centerZ, double radius) {
     const double dx = shipPosition.x - centerX;
     const double dz = shipPosition.z - centerZ;
