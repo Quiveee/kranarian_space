@@ -120,6 +120,7 @@ void ActivatePendingWarpCell() {
     warpCellPendingActivation = false;
     warpCellTime = 15.0;
     shipBoostCooldown = 0.0;
+    slowTimeEnabled = true;
 }
 
 int ApplyShipDamage(int damage, bool bypassShield) {
