@@ -1,4 +1,5 @@
 #include "solar_system/render.h"
+#include "settings.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -138,14 +139,25 @@ void DrawObjModel(SDL_Renderer* renderer, const ObjModel& model, SDL_Texture* te
                 std::max(0.0, std::min(255.0, 255.0 * shade)));
             const Uint8 rimTint = static_cast<Uint8>(std::max(0.0,
                 std::min(255.0, 115.0 * rim)));
+            const double fogDistance = std::max(0.0, -projected.depth);
+            const double fogAmount = std::max(0.0, std::min(0.82,
+                1.0 - std::exp(-fogDistance * 0.00042 *
+                               advancedSettings.perspectiveDepthMultiplier)));
+            const double litRed = std::min(255.0,
+                static_cast<double>(baseTint) + rimTint / 3.0);
+            const double litGreen = std::min(255.0,
+                static_cast<double>(baseTint) + rimTint);
+            const double litBlue = std::min(255.0,
+                static_cast<double>(baseTint) + rimTint);
+            const Uint8 fogRed = static_cast<Uint8>(litRed * (1.0 - fogAmount) +
+                                                     86.0 * fogAmount);
+            const Uint8 fogGreen = static_cast<Uint8>(litGreen * (1.0 - fogAmount) +
+                                                       109.0 * fogAmount);
+            const Uint8 fogBlue = static_cast<Uint8>(litBlue * (1.0 - fogAmount) +
+                                                      145.0 * fogAmount);
             triangle[vertex].position.x = static_cast<float>(projected.x);
             triangle[vertex].position.y = static_cast<float>(projected.y);
-            triangle[vertex].color = {
-                static_cast<Uint8>(std::min(255, static_cast<int>(baseTint) + rimTint / 3)),
-                static_cast<Uint8>(std::min(255, static_cast<int>(baseTint) + rimTint)),
-                static_cast<Uint8>(std::min(255, static_cast<int>(baseTint) + rimTint)),
-                255
-            };
+            triangle[vertex].color = {fogRed, fogGreen, fogBlue, 255};
             // Geometry rotates in world space; UVs remain fixed to the surface.
             triangle[vertex].tex_coord.x = src[vertex]->u;
             triangle[vertex].tex_coord.y = src[vertex]->v;

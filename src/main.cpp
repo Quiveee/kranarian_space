@@ -3,6 +3,7 @@
 #include "solar_system/mod_assets.h"
 #include "solar_system/system_generator.h"
 #include "solar_system/mod_manager.h"
+#include "settings.h"
 
 #include <algorithm>
 #include <cmath>
@@ -142,7 +143,8 @@ int main(int, char**) {
                         }
                         if (steeringWindowGrab) steeringWindowGrab = false;
                         SDL_CaptureMouse(SDL_FALSE);
-                        if (screenState == ScreenState::Settings || screenState == ScreenState::Mods) {
+                        if (screenState == ScreenState::Settings || screenState == ScreenState::AdvancedSettings ||
+                            screenState == ScreenState::Mods) {
                             CloseMenuScreen();
                         } else if (screenState == ScreenState::MainMenu) {
                             running = false;
@@ -188,7 +190,7 @@ int main(int, char**) {
                         if (steeringWindowGrab) steeringWindowGrab = false;
                         SDL_CaptureMouse(SDL_FALSE);
                     } else if (event.key.keysym.sym == SDLK_c) {
-                        cameraPitch = 0.42;
+                        cameraPitch = advancedSettings.cameraPitchDefault;
                         cameraShipYawOffset = 0.0;
                         cameraYaw = cameraFollowShip ? (PI * 0.5 - shipHeading) : 0.5;
                         routeStatus = "Camera view recentered";
@@ -336,7 +338,6 @@ int main(int, char**) {
                         cameraPitch -= dy * 0.003;
                         cameraYaw = std::fmod(cameraYaw, 2.0 * PI);
                         cameraPitch = std::max(-1.30, std::min(1.30, cameraPitch));
-                        if (cameraFollowShip) cameraShipYawOffset -= dx * 0.003;
                     }
                     if (isGuidingShip) {
                         Point mouseScreen;
@@ -439,7 +440,8 @@ int main(int, char**) {
 
         // Keep normal absolute coordinates and confine the pointer to the
         // window in every gameplay state, including open HUD/modal overlays.
-        const bool activeGameplay = windowHasFocus && screenState == ScreenState::Playing;
+        const bool activeGameplay = windowHasFocus && screenState == ScreenState::Playing &&
+                                    advancedSettings.customCursorConfined;
         if (activeGameplay != windowMouseGrabbed) {
             SDL_SetWindowMouseGrab(window, activeGameplay ? SDL_TRUE : SDL_FALSE);
             SDL_SetWindowGrab(window, activeGameplay ? SDL_TRUE : SDL_FALSE);
@@ -526,15 +528,19 @@ int main(int, char**) {
                 const double distance = std::sqrt(dx * dx + dz * dz);
                 const double boostMultiplier = shipBoostTime > 0.0 ? SHIP_BOOST_MULTIPLIER : 1.0;
                 const double maxStep = SHIP_MOVE_SPEED * engineSpeedMultiplier *
+                                       advancedSettings.shipThrustSpeedMultiplier *
                                        simulationDelta * boostMultiplier;
                 if (!orbitingDestination && distance > 0.001) {
                     const double desiredHeading = std::atan2(dz, dx);
                     const double headingError = std::atan2(
                         std::sin(desiredHeading - shipHeading),
                         std::cos(desiredHeading - shipHeading));
-                    const double desiredTurnRate = std::max(-SHIP_MAX_TURN_RATE,
-                        std::min(SHIP_MAX_TURN_RATE, headingError * 2.2));
-                    const double maxTurnStep = SHIP_TURN_ACCELERATION * simulationDelta;
+                    const double turnMultiplier = advancedSettings.shipTurnRateMultiplier;
+                    const double maxTurnRate = SHIP_MAX_TURN_RATE * turnMultiplier;
+                    const double desiredTurnRate = std::max(-maxTurnRate,
+                        std::min(maxTurnRate, headingError * 2.2 * turnMultiplier));
+                    const double maxTurnStep =
+                        SHIP_TURN_ACCELERATION * turnMultiplier * simulationDelta;
                     shipTurnRate += std::max(-maxTurnStep,
                         std::min(maxTurnStep, desiredTurnRate - shipTurnRate));
                     shipTurnRate *= std::exp(-SHIP_TURN_DAMPING * simulationDelta);
@@ -618,13 +624,14 @@ int main(int, char**) {
             if (cameraFollowShip) {
                 targetX = shipPosition.x;
                 targetZ = shipPosition.z;
-                const double desiredYaw = PI * 0.5 - shipHeading + cameraShipYawOffset;
+                const double desiredYaw = PI * 0.5 - shipHeading;
                 double yawDelta = desiredYaw - cameraYaw;
                 while (yawDelta > PI) yawDelta -= 2.0 * PI;
                 while (yawDelta < -PI) yawDelta += 2.0 * PI;
                 cameraYaw += yawDelta * std::min(1.0, deltaSeconds * 4.0);
                 if (!isDragging)
-                    cameraPitch += (0.48 - cameraPitch) * std::min(1.0, deltaSeconds * 1.8);
+                    cameraPitch += (advancedSettings.cameraPitchDefault - cameraPitch) *
+                                   std::min(1.0, deltaSeconds * 1.8);
             } else if (orbitingDestination && routePlanetIndex >= -1) {
                 const WorldPoint body = DestinationOrbitCenter(routePlanetIndex);
                 targetX = body.x;
@@ -661,7 +668,8 @@ int main(int, char**) {
             DrawGameMenu(renderer, font, width, height);
             DrawSystemOverlay(renderer, font, width, height);
             DrawUpgradeShop(renderer, font, width, height);
-            if (screenState == ScreenState::Playing && windowHasFocus)
+            if (screenState == ScreenState::Playing && windowHasFocus &&
+                advancedSettings.customCursorConfined)
                 DrawInGameCursor(renderer, cursorX, cursorY);
             SDL_RenderPresent(renderer);
         }

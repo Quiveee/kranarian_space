@@ -1,4 +1,5 @@
 #include "solar_system/combat.h"
+#include "settings.h"
 #include "solar_system/effects.h"
 #include "solar_system/audio.h"
 #include "solar_system/world.h"
@@ -150,12 +151,13 @@ void FirePlayerWeapon() {
                            shipPosition.z + direction.z * (SHIP_HALF_LENGTH + 2.0)};
     projectile.velocity = {direction.x * LASER_PROJECTILE_SPEED,
                            direction.z * LASER_PROJECTILE_SPEED};
-    projectile.life = laserProjectileLifetime;
+    projectile.life = laserProjectileLifetime * advancedSettings.weaponFireRateRangeMultiplier;
     projectile.maxLife = projectile.life;
     projectile.color = {70, 190, 255, 255};
     playerProjectiles.push_back(projectile);
     PlaySound(SoundEffect::Laser);
-    weaponCooldown = 0.28 / weaponFireRateMultiplier;
+    weaponCooldown = 0.28 /
+        (weaponFireRateMultiplier * advancedSettings.weaponFireRateRangeMultiplier);
 }
 
 void UpdateEnemyShips(double realDeltaSeconds, double simulationDelta) {
@@ -223,7 +225,7 @@ void UpdateEnemyShips(double realDeltaSeconds, double simulationDelta) {
                                        enemy.position.z + dirZ * (enemy.radius + 1.0)};
                 projectile.velocity = {dirX * LASER_PROJECTILE_SPEED,
                                        dirZ * LASER_PROJECTILE_SPEED};
-                projectile.life = laserProjectileLifetime;
+                projectile.life = laserProjectileLifetime * advancedSettings.weaponFireRateRangeMultiplier;
                 projectile.maxLife = projectile.life;
                 projectile.color = {255, 92, 82, 255};
                 enemyProjectiles.push_back(projectile);

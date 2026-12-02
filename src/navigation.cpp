@@ -4,6 +4,7 @@
 #include "solar_system/audio.h"
 #include "solar_system/pathfinding.h"
 #include "solar_system/save.h"
+#include "settings.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -62,7 +63,7 @@ bool RouteSegmentHasClearance(const WorldPoint& a, const WorldPoint& b) {
 
 std::vector<WorldPoint> RoundRouteCorners(const std::vector<WorldPoint>& path) {
     if (path.size() < 3) return path;
-    const double maxSegmentTurn = 70.0 * PI / 180.0;
+    const double maxSegmentTurn = advancedSettings.maxAutopilotPathCornerAngleDegrees * PI / 180.0;
     std::vector<WorldPoint> rounded;
     rounded.reserve(path.size() * 3);
     rounded.push_back(path.front());
@@ -178,6 +179,11 @@ void RegisterImpact(int bodyId, double centerX, double centerZ, double radius) {
     SpawnCollisionBurst(centerX + nx * radius, centerZ + nz * radius);
     PlaySound(SoundEffect::Impact);
 
+    if (advancedSettings.sandboxGodMode) {
+        shipHealth = 3;
+        routeStatus = "SANDBOX GOD MODE: impact ignored";
+        return;
+    }
     if (bodyId == -1) {
         shipHealth = 0; // Touching the Sun destroys the ship immediately.
         routeStatus = "The ship hit the Sun! Press R to repair";
@@ -583,6 +589,8 @@ void RepairShip() {
     shipBoostTime = 0.0;
     shipBoostCooldown = 0.0;
     cameraFollowShip = false;
+    cameraPitch = advancedSettings.cameraPitchDefault;
+    cameraShipYawOffset = 0.0;
     shipOverlappingBody = -2;
     autopilotEnabled = false;
     orbitingDestination = false;
