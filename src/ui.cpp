@@ -2398,7 +2398,7 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
         DrawMenuButton(renderer,font,cx,cy,275,"BACK");
     }
     if (screenState == ScreenState::MainMenu || screenState == ScreenState::Paused)
-        DrawMenuText(renderer, font, "v10.2 — Radar & Missiles", 118, height - 28,
+        DrawMenuText(renderer, font, "v10.2 Hotfix 1", 118, height - 28,
                      {139, 188, 225, 255});
 }
 
@@ -2436,6 +2436,7 @@ bool HandleAdvancedSettingsKeyDown(SDL_Keycode key) {
     }
     if (key == SDLK_BACKSPACE) {
         if (!advancedNumericBuffer.empty()) advancedNumericBuffer.pop_back();
+        else advancedNumericInvalid = false;
         return true;
     }
     // SDL_TEXTINPUT supplies printable decimal characters; consume other keys
