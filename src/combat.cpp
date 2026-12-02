@@ -124,7 +124,7 @@ void UpdateEnemyAim(double realDeltaSeconds) {
 }
 
 void FirePlayerWeapon() {
-    if (isPaused || screenState != ScreenState::Playing) return;
+    if (isPaused || screenState != ScreenState::Playing || fastForwardOrbits) return;
     if (shipHealth <= 0) {
         routeStatus = "Ship destroyed - press X to repair";
         return;
