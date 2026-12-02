@@ -48,6 +48,7 @@ bool IsUpgradeShopOpen();
 void DrawUpgradeShop(SDL_Renderer* renderer, TTF_Font* font, int width, int height);
 void DrawInGameCursor(SDL_Renderer* renderer, int cursorX, int cursorY);
 bool HandleUpgradeShopClick(int x, int y, int width, int height);
+void HandleUpgradeShopWheel(int wheelY);
 bool HandleUpgradeHudClick(int x, int y, int width, int height);
 }
 #endif
