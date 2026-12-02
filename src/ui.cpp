@@ -22,6 +22,9 @@ namespace {
     TextCache galaxyHudCache;
     TextCache upgradeHudCache;
     TextCache discoveryBadgeCache;
+    TextCache radarHudCache;
+    TextCache missileHudCache;
+    TextCache combatHintCache;
     SDL_Rect galaxyHudButtonRect = {-10000, -10000, 0, 0};
     SDL_Rect upgradeHudButtonRect = {-10000, -10000, 0, 0};
     bool upgradeShopOpen = false;
@@ -565,6 +568,8 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
     // orbit path remain visible when the parent planet would otherwise hide it.
     DrawShipTrail(renderer, trail, width, height);
     DrawLaserProjectiles(renderer, playerProjectiles, enemyProjectiles, width, height);
+    DrawGuidedMissiles(renderer, guidedMissiles, width, height);
+    DrawActiveRadarWorld(renderer, width, height);
     DrawWorldParticles(renderer, collisionParticles, width, height);
     DrawWorldArrivalEffects(renderer, arrivalEffects, width, height);
 
@@ -726,11 +731,38 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
     }
 
     DrawTextCached(renderer, font, controlsCache,
-        "Left-drag: Camera | Wheel: Zoom | Click planet/moon/Sun: Navigate | Auto-lock enemy | hold F: fire | Esc: Menu",
+        "Left-drag: Camera | Wheel: Zoom | Click planet/moon/Sun: Navigate | F: Cannon | Esc: Pause",
         hudColor, 15, std::max(15, height - 70));
     DrawTextCached(renderer, font, shipControlsCache,
-        "Right-drag: Manual steer | Hold F: Fire | B: Boost | C: Recenter | T: Slow time | J: Journal | G: Galaxy",
+        "Right-drag: Manual steer | B: Boost | C: Recenter | J: Journal | G: Galaxy | U: Upgrades",
         {135, 190, 220, 255}, 15, std::max(15, height - 46));
+    DrawTextCached(renderer, font, combatHintCache,
+        "R: Radar Lock | Space: Launch Kr-1E / Kr-1B | X: Repair | T: 5x Orbits",
+        {159, 219, 191, 255}, 15, std::max(15, height - 24));
+
+    const std::string radarLine = radarActive
+        ? std::string("RADAR LOCK: ") + RadarLockName() + "  |  " +
+            std::to_string(static_cast<int>(RadarLockedRange())) + " km  |  CLOSURE " +
+            std::to_string(static_cast<int>(RadarLockedClosureRate())) + " m/s  |  R: CYCLE"
+        : "RADAR OFF  |  R: ACQUIRE  |  SHIFT+R: OFF";
+    DrawTextCached(renderer, font, radarHudCache, radarLine,
+        radarActive ? SDL_Color{113, 240, 177, 255} : SDL_Color{125, 157, 178, 220},
+        15, 135);
+    int missilesInFlight = 0;
+    for (const GuidedMissile& missile : guidedMissiles)
+        if (missile.active) ++missilesInFlight;
+    const std::string eReload = kr1EAmmo < kr1EMaxAmmo
+        ? "  (+" + std::to_string(static_cast<int>(std::ceil(kr1EReloadTimer))) + "s)"
+        : "";
+    const std::string bReload = kr1BAmmo < kr1BMaxAmmo
+        ? "  (+" + std::to_string(static_cast<int>(std::ceil(kr1BReloadTimer))) + "s)"
+        : "";
+    DrawTextCached(renderer, font, missileHudCache,
+        "KR-1E " + std::to_string(kr1EAmmo) + "/" + std::to_string(kr1EMaxAmmo) + eReload +
+        "   |   KR-1B " + std::to_string(kr1BAmmo) + "/" +
+        std::to_string(kr1BMaxAmmo) + bReload +
+        "   |   IN FLIGHT " + std::to_string(missilesInFlight),
+        {255, 204, 145, 255}, 15, 157);
 
     const std::string boostText = shipBoostTime > 0.0
         ? std::string("BOOST ") + std::to_string(static_cast<int>(std::ceil(shipBoostTime))) + "s"
@@ -741,7 +773,7 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         (orbitingDestination || selectedDestinationIndex != -2 ? "ORBIT BODY" :
          (focusedPlanet >= 0 ? "FOCUSED BODY" : "SOLAR VIEW"));
     const std::string statusText =
-        std::string("Time: ") + (slowTimeEnabled ? "0.06x" : "1.00x") + "  |  Orbits: " +
+        std::string("Time: ") + (fastForwardOrbits ? "5.0x (ORBITS)" : "1.0x") + "  |  Orbits: " +
         (orbitMotionEnabled ? "ON" : "OFF") + "  |  Autopilot: " +
         (autopilotEnabled ? "ON" : (orbitingDestination ? "ORBIT" : "OFF")) +
         "  |  Camera: " + cameraMode +
@@ -755,7 +787,7 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         DrawTextCached(renderer, font, pauseCache, "[ PAUSED ]",
                        {255, 100, 110, 255}, width - 15, 40, true);
     } else if (shipHealth <= 0) {
-        DrawTextCached(renderer, font, pauseCache, "[ SHIP DESTROYED - PRESS R ]",
+        DrawTextCached(renderer, font, pauseCache, "[ SHIP DESTROYED - PRESS X ]",
                        {255, 100, 110, 255}, width - 15, 40, true);
     }
 
@@ -783,14 +815,14 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
             "MISSION: explore planets and moons, earn discoveries, intercept intruders.",
             "CLICK a planet, moon or Sun: plot a safe A* route automatically.",
             "The route updates once per second while the target body moves.",
-            "T: slow time. The player ship and cannon move only in slow time.",
-            "RIGHT-DRAG: steer. Click an enemy to lock; F fires straight cannon bolts.",
-            "B: 1.35s boost (10s cooldown, T required). C: recenter the active camera target.",
+            "T: switch to 5.0x orbital fast-forward; your ship stays fixed until T, steering or a new destination.",
+            "RIGHT-DRAG: steer in 1.0x flight. R: radar lock/cycle; Shift+R: radar off. Space launches the locked missile.",
+            "X: repair. B: boost (10s cooldown). Kr-1E targets ships; Kr-1B strikes moon surfaces.",
             "First research: +10 score and +3 coins for every star, planet or moon.",
             "Each cosmic object pays once. Planet impact -1 HP; Sun hit destroys ship.",
             "Camera follows the ship during travel, then orbits the selected planet or Sun.",
             "Three enemies patrol the meteor belt, detect you nearby, and respawn after 15-30s.",
-            "J: Journal | G: System selector | O: orbits | SPACE/ESC: menu | R: repair | H: close."
+            "J: Journal | G: System selector | O: orbits | T: 5x orbits | Esc: pause | H: close."
         };
         for (int i = 0; i < 11; ++i) {
             DrawTextCached(renderer, font, helpCaches[i + 1], helpLines[i],
@@ -2270,7 +2302,7 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
         DrawMenuButton(renderer,font,cx,cy,275,"BACK");
     }
     if (screenState == ScreenState::MainMenu || screenState == ScreenState::Paused)
-        DrawMenuText(renderer, font, "v10.1 SM2 — Adaptive Pathfinding", 118, height - 28,
+        DrawMenuText(renderer, font, "v10.2 — Radar & Missiles", 118, height - 28,
                      {139, 188, 225, 255});
 }
 
@@ -2448,6 +2480,9 @@ void DestroyMenuCaches() {
     DestroyTextCache(galaxyHudCache);
     DestroyTextCache(upgradeHudCache);
     DestroyTextCache(discoveryBadgeCache);
+    DestroyTextCache(radarHudCache);
+    DestroyTextCache(missileHudCache);
+    DestroyTextCache(combatHintCache);
 }
 
 void DrawInGameCursor(SDL_Renderer* renderer, int cursorX, int cursorY) {
