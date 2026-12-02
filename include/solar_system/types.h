@@ -158,7 +158,7 @@ struct TextCache {
 };
 
 enum class PlatformKind { Windows, Linux, Other };
-enum class ScreenState { MainMenu, Settings, Playing, Paused };
+enum class ScreenState { MainMenu, Settings, Playing, Paused, Mods };
 
 struct Star {
     float x;

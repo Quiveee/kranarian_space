@@ -123,6 +123,7 @@ void FirePlayerWeapon() {
     projectile.maxLife = projectile.life;
     projectile.color = {70, 190, 255, 255};
     playerProjectiles.push_back(projectile);
+    PlaySound(SoundEffect::Laser);
     weaponCooldown = 0.28 / weaponFireRateMultiplier;
 }
 

@@ -2,7 +2,7 @@
 #define SOLAR_SYSTEM_AUDIO_H
 #include "state.h"
 namespace solar {
-enum class SoundEffect { Discovery, Scan, Impact, EngineBoost };
+enum class SoundEffect { Discovery, Scan, Impact, EngineBoost, Laser, UiClick };
 bool InitializeAudio();
 void ShutdownAudio();
 void SetAudioVolumes(double music, double sfx);

@@ -2,6 +2,7 @@
 #include "solar_system/diagnostics.h"
 #include "solar_system/mod_assets.h"
 #include "solar_system/system_generator.h"
+#include "solar_system/mod_manager.h"
 
 #include <algorithm>
 #include <cmath>
@@ -37,11 +38,12 @@ int main(int, char**) {
 
     // PNG/JPEG mod textures are decoded by stb_image.
 
+    InitializeModManager();
     RenderAssets renderAssets;
     InitializeRenderAssets(renderer, renderAssets);
     InitializeSystemGenerator(renderAssets);
     InitializeEnemyShips();
-    InitializeAudio(); // Optional. The game runs silently if no WAV files are present.
+    InitializeAudio(); // Optional external files; procedural synth cues fill any missing assets.
     SetAudioVolumes(musicVolume, sfxVolume);
     PlayMusic();
     LoadGame(); // Loads progression only; the player ship always starts at its spawn point.
@@ -136,7 +138,7 @@ int main(int, char**) {
                             steeringWindowGrab = false;
                         }
                         SDL_CaptureMouse(SDL_FALSE);
-                        if (screenState == ScreenState::Settings) {
+                        if (screenState == ScreenState::Settings || screenState == ScreenState::Mods) {
                             CloseMenuScreen();
                         } else if (screenState == ScreenState::MainMenu) {
                             running = false;
@@ -402,6 +404,11 @@ int main(int, char**) {
         previousCounter = currentCounter;
         deltaSeconds = std::max(0.0, std::min(0.1, deltaSeconds));
         elapsedSeconds += deltaSeconds;
+        UpdateGalaxyTransition(deltaSeconds);
+        if (ConsumeModAssetsReloadRequest()) {
+            DestroyRenderAssets(renderAssets);
+            InitializeRenderAssets(renderer, renderAssets);
+        }
 
         const bool gameRunning = screenState == ScreenState::Playing && !isPaused;
         if (hasActiveSession) {

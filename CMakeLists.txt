@@ -25,6 +25,7 @@ add_executable(solar_system
     src/render_scene.cpp
     src/model_render.cpp
     src/mod_assets.cpp
+    src/mod_manager.cpp
     src/navigation.cpp
     src/pathfinding.cpp
     src/combat.cpp

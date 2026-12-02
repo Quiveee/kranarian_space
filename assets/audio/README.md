@@ -1,18 +1,31 @@
 # Optional audio assets (miniaudio)
 
-All audio files are optional and are loaded from `assets/audio/` beside the executable.
-Missing or invalid files are silently skipped.
+Place optional files directly in `assets/audio/` beside the executable. No audio files are
+required. Missing or undecodable files fall back to the built-in procedural PCM synth.
 
 ## Music
 
-- `music/ambient.wav` — looping background music.
+The loader tries these names in order and uses the first supported file it can decode:
+
+- `music_space.ogg` — OGG Vorbis
+- `music_space.wav` — WAV
+- `music_space.mp3` — MP3
 
 ## Sound effects
 
-- `sfx/discovery.wav` — first visit to a planet or the Sun.
-- `sfx/scan.wav` — completed moon scan.
-- `sfx/impact.wav` — collision with a celestial body.
-- `sfx/boost.wav` — engine boost activation.
+All effects are optional WAV files:
 
-Recommended: WAV PCM, 16-bit, 44.1 kHz, stereo. miniaudio performs decoding and playback;
-SDL's audio subsystem is not used.
+- `sfx_laser.wav` — player laser
+- `sfx_explosion.wav` — collision / impact
+- `sfx_boost.wav` — engine boost
+- `sfx_scan.wav` — moon scan
+- `sfx_ui_click.wav` — menu and UI clicks
+
+If a file is missing or cannot be decoded, a procedural PCM-WAV cue is generated in the
+per-user application-data directory. Music and SFX volume settings persist there as well.
+
+## v9.9 mod-pack layout
+
+The sample add-on reserves `mods/example_solar_mod/audio/music/` and
+`mods/example_solar_mod/audio/sfx/` for the future per-mod audio-pack resolver. In v9.8
+the active audio loader reads the root-level `assets/audio/` names above.

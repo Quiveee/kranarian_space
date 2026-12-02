@@ -31,6 +31,7 @@ void CloseMenuScreen();
 void DestroyMenuCaches();
 // System selector (main-menu field + in-game G overlay)
 void ToggleSystemOverlay();
+void UpdateGalaxyTransition(double deltaSeconds);
 bool IsSystemOverlayOpen();
 bool SystemInputCapturesKeyboard();
 bool HandleSystemKeyDown(SDL_Keycode key, Uint16 mod, bool isRepeat); // true = consumed

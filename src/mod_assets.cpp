@@ -1,4 +1,5 @@
 #include "solar_system/mod_assets.h"
+#include "solar_system/mod_manager.h"
 #include "stb_image.h"
 #include "tiny_obj_loader.h"
 #include <algorithm>
@@ -37,8 +38,17 @@ std::vector<std::string> ModAssetCandidates(const std::string& category,
         ? std::vector<std::string>{".png", ".jpg", ".jpeg"}
         : std::vector<std::string>{".obj"};
     const std::vector<std::string> roots = ModRoots();
-    const char* tiers[] = {"custom/", "default/"};
     std::vector<std::string> candidates;
+    // Enabled add-on mods override the legacy custom/default asset tiers.
+    const std::vector<std::string> enabledMods = GetEnabledModPaths();
+    for (const std::string& modRoot : enabledMods) {
+        for (const std::string& extension : extensions) {
+            const std::string candidate = modRoot + "/" + category + "/" +
+                                          assetName + extension;
+            if (FileExists(candidate)) candidates.push_back(candidate);
+        }
+    }
+    const char* tiers[] = {"custom/", "default/"};
     for (const char* tier : tiers) {
         for (const std::string& root : roots) {
             for (const std::string& extension : extensions) {

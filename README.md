@@ -56,12 +56,16 @@ SDL2_image has been removed; no extra image, OBJ or audio development package is
 │   ├── README.md
 │   └── libs_impl.cpp
 ├── assets/audio/
-│   ├── music/ambient.wav
-│   └── sfx/{discovery,scan,impact,boost}.wav
+│   ├── music_space.ogg (or .wav / .mp3)
+│   └── sfx_{laser,explosion,boost,scan,ui_click}.wav
 ├── mods/
 │   ├── default/models/
 │   ├── default/textures/
-│   └── custom/
+│   ├── custom/
+│   └── example_solar_mod/
+│       ├── mod.ini
+│       ├── models/enemy.obj
+│       └── audio/{music,sfx}/
 ├── include/solar_system/
 └── src/
 ```
@@ -137,10 +141,10 @@ cmake -S . -B build
 cmake --build build --config Release
 ```
 
-### Mods: models and textures
+### Mods: models, textures and add-ons
 
-The existing runtime searches `mods/custom/` before `mods/default/`. Put same-named files
-in custom folders to override defaults without recompiling:
+The legacy asset tiers search `mods/custom/` before `mods/default/`. Same-named custom
+files override the defaults without recompiling:
 
 - `mods/custom/models/ship.obj`, `enemy.obj`, or `sphere.obj`
 - `mods/custom/textures/earth.png` (PNG/JPG/JPEG supported)
@@ -148,20 +152,32 @@ in custom folders to override defaults without recompiling:
 OBJ meshes use standard vertices, optional normals and UVs. Sphere models should be centered
 at the origin, radius 1, with equirectangular UVs. Ship/enemy noses point along local `-Z`.
 
+Folders directly under `mods/` become entries in the Main Menu and Pause Menu **Mods**
+screen when they contain a `mod.ini` manifest. Supported keys are `id`, `name`, `version`,
+and `description`. Enabled add-ons are searched before the legacy `custom/` and `default/`
+asset tiers; enable states persist between launches. **Reload Mods** rescans the folders and
+reinitializes the renderer's asset set. See `mods/example_solar_mod/` for a working
+enemy-model override and the planned v9.9 audio-pack directory layout.
+
 ## Optional audio files
 
-Add these files yourself; none are bundled:
+All five sound effects and the music file are optional. The loader checks the executable's
+`assets/audio/` folder. If an external file is missing or cannot be decoded, v9.8 creates a
+procedural PCM-WAV synth fallback in the per-user application-data directory.
 
-| Path | Purpose |
-|---|---|
-| `assets/audio/music/ambient.wav` | Looping background music |
-| `assets/audio/sfx/discovery.wav` | First celestial-object visit |
-| `assets/audio/sfx/scan.wav` | Completed moon scan |
-| `assets/audio/sfx/impact.wav` | Celestial-body collision |
-| `assets/audio/sfx/boost.wav` | Engine boost activation |
+| Exact filename | Supported extension / format | Purpose |
+|---|---|---|
+| `music_space.ogg` | OGG Vorbis | Looping space ambience (preferred) |
+| `music_space.wav` | WAV | Looping space ambience |
+| `music_space.mp3` | MP3 | Looping space ambience |
+| `sfx_laser.wav` | WAV | Player laser |
+| `sfx_explosion.wav` | WAV | Collision / impact |
+| `sfx_boost.wav` | WAV | Engine boost |
+| `sfx_scan.wav` | WAV | Moon scan |
+| `sfx_ui_click.wav` | WAV | Menu and UI clicks |
 
-Recommended WAV: PCM, 16-bit, 44.1 kHz, stereo. Music and SFX volume settings persist in
-the per-user application data folder. Audio is optional; missing files leave the game silent.
+No audio assets are required to launch the game. Music formats are tried in the order OGG,
+WAV, MP3. Sound effects use the exact WAV filenames listed above.
 
 ## Controls
 

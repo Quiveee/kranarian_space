@@ -3,6 +3,7 @@
 #include "solar_system/save.h"
 #include "solar_system/audio.h"
 #include "solar_system/system_generator.h"
+#include "solar_system/mod_manager.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -25,6 +26,8 @@ namespace {
     std::string upgradeShopStatus;
     int menuMouseX = -1;
     int menuMouseY = -1;
+    ScreenState modsReturnScreen = ScreenState::MainMenu;
+    int modListPage = 0;
 }
 
 void DrawTextCached(SDL_Renderer* renderer, TTF_Font* font, TextCache& cache,
@@ -574,12 +577,12 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
                            galaxyHovered ? 226 : 152, galaxyHovered ? 255 : 202, 255);
     SDL_RenderDrawRect(renderer, &galaxyHudButtonRect);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
-    DrawTextCached(renderer, font, galaxyHudCache, "[G] GALAXY",
-        {static_cast<Uint8>(galaxyHovered ? 240 : 200), 225, 255, 255},
+    DrawMenuText(renderer, font, "[G] GALAXY",
         galaxyHudButtonRect.x + galaxyHudButtonRect.w / 2,
-        galaxyHudButtonRect.y + 6, true);
+        galaxyHudButtonRect.y + 6,
+        {static_cast<Uint8>(galaxyHovered ? 240 : 200), 225, 255, 255});
 
-    upgradeHudButtonRect = {width - 252, 135, 116, 29};
+    upgradeHudButtonRect = {width - 286, 135, 150, 29};
     const bool upgradeHovered = menuMouseX >= upgradeHudButtonRect.x &&
         menuMouseX <= upgradeHudButtonRect.x + upgradeHudButtonRect.w &&
         menuMouseY >= upgradeHudButtonRect.y &&
@@ -596,10 +599,10 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
     SDL_SetRenderDrawColor(renderer, upgradeHovered ? 255 : 175,
                            upgradeHovered ? 211 : 143, upgradeHovered ? 111 : 69, 255);
     SDL_RenderDrawRect(renderer, &upgradeHudButtonRect);
-    DrawTextCached(renderer, font, upgradeHudCache, "[U] UPGRADES",
-        {static_cast<Uint8>(upgradeHovered ? 255 : 225), 220, 170, 255},
+    DrawMenuText(renderer, font, "[U] UPGRADES",
         upgradeHudButtonRect.x + upgradeHudButtonRect.w / 2,
-        upgradeHudButtonRect.y + 6, true);
+        upgradeHudButtonRect.y + 6,
+        {static_cast<Uint8>(upgradeHovered ? 255 : 225), 220, 170, 255});
 
     // Three simple blocks make the 3-HP hull state visible at a glance.
     for (int i = 0; i < 3; ++i) {
@@ -830,320 +833,352 @@ bool seedFieldFocused = false;
 bool seedOverlayOpen = false;
 std::string seedStatus;
 
-bool InRect(const SDL_Rect& r, int x, int y);
-
+bool InRect(const SDL_Rect& r, int x, int y) {
+    return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+}
 struct GalaxyNodePreview {
     std::uint64_t seed;
-    std::string name;
-    std::string starType;
+    std::string name, starType;
     int planetCount;
+    double x, y;
+    int radius;
+    SDL_Color color;
 };
 std::vector<GalaxyNodePreview> galaxySectorNodes;
 std::uint64_t galaxySectorSalt = 0;
 bool galaxySectorReady = false;
+enum class GalaxyTransitionState { None, Entering, Leaving };
+GalaxyTransitionState galaxyTransition = GalaxyTransitionState::None;
+double galaxyTransitionElapsed = 0.0;
+std::uint64_t pendingGalaxySeed = 0;
+int selectedGalaxyNode = 0;
+int pendingGalaxyNode = -1;
 
-SDL_Rect GalaxyNodeRect(int index, int width, int cy) {
-    const int panelWidth = std::min(940, std::max(320, width - 32));
-    const int cardWidth = (panelWidth - 52 - 30) / 4;
-    const int panelLeft = (width - panelWidth) / 2;
-    SDL_Rect r = {panelLeft + 26 + (index % 4) * (cardWidth + 10),
-                  cy - 146 + (index / 4) * 96, cardWidth, 86};
-    return r;
-}
-SDL_Rect GalaxyRerollRect(int cx, int cy) {
-    SDL_Rect r = {cx - 190, cy + 52, 180, 32}; return r;
-}
-SDL_Rect GalaxySolRect(int cx, int cy) {
-    SDL_Rect r = {cx + 10, cy + 52, 180, 32}; return r;
-}
-SDL_Rect GalaxySeedFieldRect(int cx, int cy) {
-    SDL_Rect r = {cx - 190, cy + 102, 250, 32}; return r;
-}
-SDL_Rect GalaxyJumpRect(int cx, int cy) {
-    SDL_Rect r = {cx + 70, cy + 102, 120, 32}; return r;
-}
+SDL_Rect GalaxyRerollRect(int width) { return {width - 166, 24, 138, 30}; }
+SDL_Rect GalaxySolRect() { return {28, 24, 142, 30}; }
+SDL_Rect GalaxySeedFieldRect(int cx, int height) { return {cx - 190, height - 72, 250, 32}; }
+SDL_Rect GalaxyJumpRect(int cx, int height) { return {cx + 70, height - 72, 120, 32}; }
 
+std::uint64_t MixGalaxySeed(std::uint64_t& state) {
+    state += 0x9E3779B97F4A7C15ull;
+    std::uint64_t mixed=state;
+    mixed=(mixed^(mixed>>30))*0xBF58476D1CE4E5B9ull;
+    mixed=(mixed^(mixed>>27))*0x94D049BB133111EBull;
+    return mixed^(mixed>>31);
+}
+SDL_Color GalaxyStarColor(StarType type) {
+    switch(type) {
+        case StarType::Binary: return {160,205,255,255};
+        case StarType::RedDwarf: return {255,139,91,255};
+        case StarType::BlueGiant: return {130,190,255,255};
+        default: return {255,222,160,255};
+    }
+}
 void RebuildGalaxySector() {
-    if (galaxySectorSalt == 0) galaxySectorSalt = RandomSeed();
+    if(galaxySectorSalt==0) galaxySectorSalt=RandomSeed();
     galaxySectorNodes.clear();
-    std::uint64_t state = galaxySectorSalt;
-    for (int i = 0; i < 8; ++i) {
-        state += 0x9E3779B97F4A7C15ull;
-        std::uint64_t mixed = state;
-        mixed = (mixed ^ (mixed >> 30)) * 0xBF58476D1CE4E5B9ull;
-        mixed = (mixed ^ (mixed >> 27)) * 0x94D049BB133111EBull;
-        mixed ^= (mixed >> 31);
-        const std::uint64_t seed = 2u + mixed % 999998u;
-        const GeneratedSystem generated = GenerateSystem(seed);
+    std::uint64_t state=galaxySectorSalt;
+    for(int i=0;i<72;++i) {
+        const std::uint64_t mixed=MixGalaxySeed(state);
+        const std::uint64_t seed=(i==0)?CLASSIC_SEED:2u+mixed%999998u;
+        const GeneratedSystem generated=GenerateSystem(seed);
         GalaxyNodePreview node;
-        node.seed = seed;
-        node.name = generated.info.designation;
-        node.starType = StarTypeName(generated.info.starType);
-        node.planetCount = static_cast<int>(generated.planets.size());
+        node.seed=seed;
+        node.name=generated.info.designation;
+        node.starType=StarTypeName(generated.info.starType);
+        node.planetCount=static_cast<int>(generated.planets.size());
+        node.color=GalaxyStarColor(generated.info.starType);
+        node.radius=3+static_cast<int>((mixed>>17)%3u);
+        if(i==0) {
+            node.x=-0.47; node.y=0.17; node.radius=6;
+            node.color={255,239,194,255}; // Sol sits on an outer arm.
+        } else {
+            const int arm=(i-1)%4, lane=(i-1)/4;
+            const double radial=0.12+0.84*(static_cast<double>(lane)/18.0);
+            const double jitter=(static_cast<double>((mixed>>32)&0xffffu)/65535.0-0.5)*0.15;
+            const double angle=arm*(PI*0.5)+radial*4.25+jitter;
+            const double radius=radial+(static_cast<double>((mixed>>48)&0xffu)/255.0-0.5)*0.035;
+            node.x=std::cos(angle)*radius;
+            node.y=std::sin(angle)*radius*0.72;
+        }
         galaxySectorNodes.push_back(node);
     }
-    galaxySectorReady = true;
+    galaxySectorReady=true;
 }
-
-void DrawGalaxyNodeCard(SDL_Renderer* renderer, TTF_Font* font,
-                        const GalaxyNodePreview& node, const SDL_Rect& rect) {
-    const bool hovered = InRect(rect, menuMouseX, menuMouseY);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    if (hovered) {
-        SDL_Rect glow = {rect.x - 2, rect.y - 2, rect.w + 4, rect.h + 4};
-        SDL_SetRenderDrawColor(renderer, 42, 154, 220, 65);
-        SDL_RenderFillRect(renderer, &glow);
-    }
-    SDL_SetRenderDrawColor(renderer, hovered ? 24 : 8, hovered ? 58 : 24,
-                           hovered ? 88 : 43, 250);
-    SDL_RenderFillRect(renderer, &rect);
-    SDL_SetRenderDrawColor(renderer, hovered ? 145 : 67, hovered ? 220 : 139,
-                           hovered ? 255 : 184, 255);
-    SDL_RenderDrawRect(renderer, &rect);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
-    DrawMenuText(renderer, font, node.name, rect.x + rect.w / 2, rect.y + 8,
-                 {166, 222, 255, 255});
-    DrawMenuText(renderer, font, node.starType + " | " +
-        std::to_string(node.planetCount) + " planets",
-        rect.x + rect.w / 2, rect.y + 32, {202, 216, 232, 255});
-    DrawMenuText(renderer, font, "SEED " + std::to_string(node.seed),
-        rect.x + rect.w / 2, rect.y + 57, {255, 211, 137, 255});
-}
-
-SDL_Rect SeedFieldRect(int cx, int top) { SDL_Rect r = {cx - 150, top, 150, 30}; return r; }
-SDL_Rect SeedRandomRect(int cx, int top) { SDL_Rect r = {cx, top, 150, 30}; return r; }
-bool InRect(const SDL_Rect& r, int x, int y) {
-    return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
-}
-
-void SetSeedFieldFocus(bool focus) {
-    if (focus == seedFieldFocused) return;
-    seedFieldFocused = focus;
-    if (focus) SDL_StartTextInput();
-    else {
-        SDL_StopTextInput();
-        if (seedText.empty()) seedText = "0";
-    }
-}
-
 void DrawMenuTextLeft(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,
                       int x, int y, SDL_Color color) {
-    if (text.empty()) return;
-    SDL_Surface* surface = TTF_RenderUTF8_Blended(font, text.c_str(), color);
-    if (surface == nullptr) return;
-    SDL_Texture* texture = SDL_CreateTextureFromSurface(renderer, surface);
-    SDL_Rect destination = {x, y, surface->w, surface->h};
+    if(text.empty()) return;
+    SDL_Surface* surface=TTF_RenderUTF8_Blended(font,text.c_str(),color);
+    if(!surface) return;
+    SDL_Texture* texture=SDL_CreateTextureFromSurface(renderer,surface);
+    SDL_Rect dst={x,y,surface->w,surface->h};
     SDL_FreeSurface(surface);
-    if (texture != nullptr) {
-        SDL_RenderCopy(renderer, texture, nullptr, &destination);
-        SDL_DestroyTexture(texture);
-    }
+    if(texture){ SDL_RenderCopy(renderer,texture,nullptr,&dst); SDL_DestroyTexture(texture); }
 }
-
-std::string FitTail(TTF_Font* font, std::string s, int maxWidth) {
-    int w = 0, h = 0;
-    while (!s.empty() && TTF_SizeUTF8(font, s.c_str(), &w, &h) == 0 && w > maxWidth) s.erase(0, 1);
-    return s;
+std::string FitTail(TTF_Font* font,std::string value,int maxWidth) {
+    int w=0,h=0;
+    while(!value.empty()&&TTF_SizeUTF8(font,value.c_str(),&w,&h)==0&&w>maxWidth)
+        value.erase(0,1);
+    return value;
 }
-
-void DrawSeedField(SDL_Renderer* renderer, TTF_Font* font, const SDL_Rect& field) {
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(renderer, 8, 22, 40, 250);
-    SDL_RenderFillRect(renderer, &field);
-    if (seedFieldFocused) SDL_SetRenderDrawColor(renderer, 120, 215, 255, 255);
-    else SDL_SetRenderDrawColor(renderer, 75, 143, 188, 255);
-    SDL_RenderDrawRect(renderer, &field);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
-    std::string shown = seedText;
-    if (seedFieldFocused && (SDL_GetTicks() / 500u) % 2u == 0u) shown += "|";
-    shown = FitTail(font, shown, field.w - 16);
-    DrawMenuTextLeft(renderer, font, shown, field.x + 8, field.y + 5, {229, 242, 255, 255});
+void DrawSeedField(SDL_Renderer* renderer,TTF_Font* font,const SDL_Rect& field) {
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer,8,22,40,250); SDL_RenderFillRect(renderer,&field);
+    SDL_SetRenderDrawColor(renderer,seedFieldFocused?120:75,seedFieldFocused?215:143,
+                           seedFieldFocused?255:188,255); SDL_RenderDrawRect(renderer,&field);
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_NONE);
+    std::string shown=seedText;
+    if(seedFieldFocused&&(SDL_GetTicks()/500u)%2u==0u) shown+="|";
+    shown=FitTail(font,shown,field.w-16);
+    DrawMenuTextLeft(renderer,font,shown,field.x+8,field.y+5,{229,242,255,255});
 }
-
-void DrawSmallButton(SDL_Renderer* renderer, TTF_Font* font, const SDL_Rect& rect,
+void DrawSmallButton(SDL_Renderer* renderer,TTF_Font* font,const SDL_Rect& rect,
                      const std::string& label) {
-    const bool hovered = InRect(rect, menuMouseX, menuMouseY);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    if (hovered) SDL_SetRenderDrawColor(renderer, 42, 119, 166, 242);
-    else SDL_SetRenderDrawColor(renderer, 18, 43, 65, 242);
-    SDL_RenderFillRect(renderer, &rect);
-    if (hovered) SDL_SetRenderDrawColor(renderer, 150, 224, 255, 255);
-    else SDL_SetRenderDrawColor(renderer, 75, 143, 188, 255);
-    SDL_RenderDrawRect(renderer, &rect);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
-    DrawMenuText(renderer, font, label, rect.x + rect.w / 2, rect.y + 5, {229, 242, 255, 255});
+    const bool hovered=InRect(rect,menuMouseX,menuMouseY);
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer,hovered?42:18,hovered?119:43,hovered?166:65,242);
+    SDL_RenderFillRect(renderer,&rect);
+    SDL_SetRenderDrawColor(renderer,hovered?150:75,hovered?224:143,hovered?255:188,255);
+    SDL_RenderDrawRect(renderer,&rect);
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_NONE);
+    DrawMenuText(renderer,font,label,rect.x+rect.w/2,rect.y+5,{229,242,255,255});
 }
-
+void SetSeedFieldFocus(bool focus) {
+    if(focus==seedFieldFocused) return;
+    seedFieldFocused=focus;
+    if(focus) SDL_StartTextInput();
+    else { SDL_StopTextInput(); if(seedText.empty()) seedText="0"; }
+}
 void CloseSeedOverlay() {
-    seedOverlayOpen = false;
+    seedOverlayOpen=false;
+    galaxyTransition=GalaxyTransitionState::None;
+    galaxyTransitionElapsed=0.0;
     SetSeedFieldFocus(false);
 }
-
 void WarpFromOverlay(std::uint64_t seed) {
-    const bool startingFromMenu = screenState == ScreenState::MainMenu;
-    const bool leavingPause = screenState == ScreenState::Paused;
-    if (startingFromMenu) {
-        StartNewGame();
-        ResetSystemProgress();
-    }
+    const bool startingFromMenu=screenState==ScreenState::MainMenu;
+    const bool leavingPause=screenState==ScreenState::Paused;
+    if(startingFromMenu){ StartNewGame(); ResetSystemProgress(); }
     WarpToSystem(seed);
-    if (startingFromMenu || leavingPause) {
-        screenState = ScreenState::Playing;
-        isPaused = false;
-    }
+    if(startingFromMenu||leavingPause){ screenState=ScreenState::Playing; isPaused=false; }
     CloseSeedOverlay();
 }
-
+void BeginGalaxyWarp(std::uint64_t seed,int nodeIndex) {
+    if(!seedOverlayOpen||galaxyTransition==GalaxyTransitionState::Leaving) return;
+    pendingGalaxySeed=seed;
+    pendingGalaxyNode=nodeIndex;
+    galaxyTransition=GalaxyTransitionState::Leaving;
+    galaxyTransitionElapsed=0.0;
+    SetSeedFieldFocus(false);
+}
 void SubmitOverlaySeed() {
-    std::uint64_t seed = 0;
-    if (!ParseSystemId(seedText, seed)) {
-        seedStatus = "Enter a numeric Seed (digits only)";
-        return;
-    }
+    std::uint64_t seed=0;
+    if(!ParseSystemId(seedText,seed)){ seedStatus="Enter a numeric Seed (digits only)"; return; }
     seedStatus.clear();
-    WarpFromOverlay(seed);
+    BeginGalaxyWarp(seed,-1);
+}
+double GalaxyEase() {
+    const double t=std::max(0.0,std::min(1.0,galaxyTransitionElapsed/0.7));
+    return t*t*(3.0-2.0*t);
+}
+double GalaxyMapRadius(int width,int height) {
+    return std::max(80.0,std::min(width*0.43,(height-180)*0.46));
+}
+Point GalaxyNodeScreenPoint(const GalaxyNodePreview& node,int width,int height,
+                            double scale,double progress,bool leaving) {
+    const double radius=GalaxyMapRadius(width,height);
+    double x=node.x,y=node.y;
+    if(leaving&&pendingGalaxyNode>=0&&pendingGalaxyNode<static_cast<int>(galaxySectorNodes.size())) {
+        const GalaxyNodePreview& target=galaxySectorNodes[static_cast<std::size_t>(pendingGalaxyNode)];
+        x-=target.x*progress; y-=target.y*progress;
+    }
+    return {static_cast<int>(width*0.5+x*radius*scale),
+            static_cast<int>(height*0.5-26.0+y*radius*scale)};
+}
+void DrawGalaxyFilledCircle(SDL_Renderer* renderer,int cx,int cy,int radius,SDL_Color color) {
+    if(radius<=0) return;
+    SDL_SetRenderDrawColor(renderer,color.r,color.g,color.b,color.a);
+    for(int y=-radius;y<=radius;++y) {
+        const int x=static_cast<int>(std::sqrt(static_cast<double>(radius*radius-y*y)));
+        SDL_RenderDrawLine(renderer,cx-x,cy+y,cx+x,cy+y);
+    }
+}
+int FindHoveredGalaxyNode(int x,int y,int width,int height) {
+    if(!galaxySectorReady||galaxyTransition!=GalaxyTransitionState::None) return -1;
+    int best=-1; double bestDistance=18.0*18.0;
+    for(std::size_t i=0;i<galaxySectorNodes.size();++i) {
+        const Point p=GalaxyNodeScreenPoint(galaxySectorNodes[i],width,height,1.0,1.0,false);
+        const double dx=x-p.x,dy=y-p.y,d=dx*dx+dy*dy;
+        if(d<bestDistance){ bestDistance=d; best=static_cast<int>(i); }
+    }
+    return best;
 }
 
 } // namespace
 
 void ToggleSystemOverlay() {
-    if (seedOverlayOpen) { CloseSeedOverlay(); return; }
-    isDragging = false;               // don't leave a drag/steer captured behind the overlay
-    isGuidingShip = false;
-    SDL_CaptureMouse(SDL_FALSE);
-    if (!galaxySectorReady) RebuildGalaxySector();
-    seedText = std::to_string(currentSystem.seed);
-    seedStatus.clear();
-    seedOverlayOpen = true;
+    if(seedOverlayOpen) {
+        if(galaxyTransition!=GalaxyTransitionState::Leaving) BeginGalaxyWarp(currentSystem.seed,-1);
+        return;
+    }
+    isDragging=false; isGuidingShip=false; SDL_CaptureMouse(SDL_FALSE);
+    if(!galaxySectorReady) RebuildGalaxySector();
+    selectedGalaxyNode=0;
+    for(std::size_t i=0;i<galaxySectorNodes.size();++i)
+        if(galaxySectorNodes[i].seed==currentSystem.seed){ selectedGalaxyNode=static_cast<int>(i); break; }
+    seedText=std::to_string(currentSystem.seed); seedStatus.clear();
+    seedOverlayOpen=true;
+    galaxyTransition=GalaxyTransitionState::Entering;
+    galaxyTransitionElapsed=0.0;
     SetSeedFieldFocus(false);
 }
-
-bool IsSystemOverlayOpen() { return seedOverlayOpen; }
-bool SystemInputCapturesKeyboard() { return seedFieldFocused; }
-
-bool HandleSystemKeyDown(SDL_Keycode key, Uint16 mod, bool isRepeat) {
-    if (seedFieldFocused) {
-        if (key == SDLK_BACKSPACE) {
-            if (!seedText.empty()) seedText.pop_back();
-            seedStatus.clear();
-        } else if (isRepeat) {
-            // ignore other repeats
-        } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER) {
-            if (seedOverlayOpen) SubmitOverlaySeed();
-            else SetSeedFieldFocus(false);
-        } else if (key == SDLK_ESCAPE) {
-            if (seedOverlayOpen) CloseSeedOverlay();
-            else SetSeedFieldFocus(false);
-        } else if (key == SDLK_v && (mod & KMOD_CTRL)) {
-            char* clip = SDL_GetClipboardText();
-            if (clip != nullptr) {
-                HandleSystemTextInput(clip);
-                SDL_free(clip);
-            }
-        }
-        return true; // while typing, no game hotkey may fire
+void UpdateGalaxyTransition(double deltaSeconds) {
+    if(!seedOverlayOpen||galaxyTransition==GalaxyTransitionState::None) return;
+    galaxyTransitionElapsed+=std::max(0.0,deltaSeconds);
+    if(galaxyTransitionElapsed<0.7) return;
+    if(galaxyTransition==GalaxyTransitionState::Entering) {
+        galaxyTransition=GalaxyTransitionState::None;
+        galaxyTransitionElapsed=0.0;
+    } else {
+        const std::uint64_t destination=pendingGalaxySeed;
+        galaxyTransition=GalaxyTransitionState::None;
+        galaxyTransitionElapsed=0.0;
+        WarpFromOverlay(destination);
     }
-    if (seedOverlayOpen && !isRepeat && key == SDLK_ESCAPE) {
-        CloseSeedOverlay();
+}
+bool IsSystemOverlayOpen(){ return seedOverlayOpen; }
+bool SystemInputCapturesKeyboard(){ return seedFieldFocused; }
+bool HandleSystemKeyDown(SDL_Keycode key,Uint16 mod,bool isRepeat) {
+    if(seedFieldFocused) {
+        if(key==SDLK_BACKSPACE){ if(!seedText.empty()) seedText.pop_back(); seedStatus.clear(); }
+        else if(isRepeat) {}
+        else if(key==SDLK_RETURN||key==SDLK_KP_ENTER){ if(seedOverlayOpen) SubmitOverlaySeed(); else SetSeedFieldFocus(false); }
+        else if(key==SDLK_ESCAPE){ if(seedOverlayOpen) BeginGalaxyWarp(currentSystem.seed,-1); else SetSeedFieldFocus(false); }
+        else if(key==SDLK_v&&(mod&KMOD_CTRL)){
+            char* clip=SDL_GetClipboardText();
+            if(clip){ HandleSystemTextInput(clip); SDL_free(clip); }
+        }
         return true;
     }
+    if(seedOverlayOpen&&!isRepeat&&key==SDLK_ESCAPE){ BeginGalaxyWarp(currentSystem.seed,-1); return true; }
     return false;
 }
-
 void HandleSystemTextInput(const char* utf8Text) {
-    if (!seedFieldFocused || utf8Text == nullptr) return;
-    for (const char* c = utf8Text; *c != '\0'; ++c) {
-        if (*c < '0' || *c > '9' || seedText.size() >= 19) continue;
-        if (seedText == "0") seedText.clear();
-        seedText.push_back(*c);
-        seedStatus.clear();
+    if(!seedFieldFocused||utf8Text==nullptr) return;
+    for(const char* c=utf8Text;*c!='\0';++c) {
+        if(*c<'0'||*c>'9'||seedText.size()>=19) continue;
+        if(seedText=="0") seedText.clear();
+        seedText.push_back(*c); seedStatus.clear();
     }
 }
-
-void DrawSystemOverlay(SDL_Renderer* renderer, TTF_Font* font, int width, int height) {
-    if (!seedOverlayOpen) return;
-    if (!galaxySectorReady) RebuildGalaxySector();
-    const int cx = width / 2;
-    const int cy = height / 2;
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(renderer, 2, 5, 15, 190);
-    SDL_Rect shade = {0, 0, width, height};
-    SDL_RenderFillRect(renderer, &shade);
-    const int panelWidth = std::min(960, std::max(320, width - 24));
-    SDL_Rect panel = {cx - panelWidth / 2, cy - 218, panelWidth, 436};
-    SDL_SetRenderDrawColor(renderer, 5, 15, 34, 250);
-    SDL_RenderFillRect(renderer, &panel);
-    SDL_SetRenderDrawColor(renderer, 71, 159, 225, 245);
-    SDL_RenderDrawRect(renderer, &panel);
-    SDL_Rect accent = {panel.x + 1, panel.y + 1, panel.w - 2, 4};
-    SDL_SetRenderDrawColor(renderer, 70, 198, 255, 255);
-    SDL_RenderFillRect(renderer, &accent);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
-
-    DrawMenuText(renderer, font, "GALAXY SECTOR MAP", cx, cy - 194,
-                 {145, 220, 255, 255});
-    DrawMenuText(renderer, font, "Current: " + SystemHeadline(), cx, cy - 170,
-                 {135, 157, 185, 255});
-    for (std::size_t i = 0; i < galaxySectorNodes.size(); ++i)
-        DrawGalaxyNodeCard(renderer, font, galaxySectorNodes[i],
-                           GalaxyNodeRect(static_cast<int>(i), width, cy));
-
-    DrawSmallButton(renderer, font, GalaxyRerollRect(cx, cy), "REROLL SECTOR");
-    DrawSmallButton(renderer, font, GalaxySolRect(cx, cy), "RETURN TO SOL (SEED 0)");
-    DrawMenuText(renderer, font, "ENTER SEED", cx - 252, cy + 83,
-                 {205, 225, 245, 255});
-    DrawSeedField(renderer, font, GalaxySeedFieldRect(cx, cy));
-    DrawSmallButton(renderer, font, GalaxyJumpRect(cx, cy), "JUMP");
-    if (!seedStatus.empty())
-        DrawMenuText(renderer, font, seedStatus, cx, cy + 143, {255, 130, 120, 255});
-    else
-        DrawMenuText(renderer, font, "Select a star system, or enter its seed to jump directly.",
-                     cx, cy + 143, {151, 181, 210, 255});
-}
-
-bool HandleSystemOverlayClick(int x, int y, int width, int height) {
-    menuMouseX = x;
-    menuMouseY = y;
-    const int cx = width / 2;
-    const int cy = height / 2;
-    for (std::size_t i = 0; i < galaxySectorNodes.size(); ++i) {
-        if (InRect(GalaxyNodeRect(static_cast<int>(i), width, cy), x, y)) {
-            WarpFromOverlay(galaxySectorNodes[i].seed);
-            return true;
+void DrawSystemOverlay(SDL_Renderer* renderer,TTF_Font* font,int width,int height) {
+    if(!seedOverlayOpen) return;
+    if(!galaxySectorReady) RebuildGalaxySector();
+    const bool entering=galaxyTransition==GalaxyTransitionState::Entering;
+    const bool leaving=galaxyTransition==GalaxyTransitionState::Leaving;
+    const double progress=GalaxyEase();
+    const double scale=entering?0.22+0.78*progress:(leaving?1.0+2.6*progress:1.0);
+    const Uint8 alpha=static_cast<Uint8>(entering?55+200*progress:(leaving?255*(1.0-progress):245));
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer,2,5,15,static_cast<Uint8>(alpha*0.94));
+    SDL_Rect backdrop={0,0,width,height}; SDL_RenderFillRect(renderer,&backdrop);
+    SDL_SetRenderDrawColor(renderer,8,17,38,alpha);
+    SDL_Rect frame={12,12,width-24,height-24}; SDL_RenderFillRect(renderer,&frame);
+    SDL_SetRenderDrawColor(renderer,67,151,207,alpha); SDL_RenderDrawRect(renderer,&frame);
+    const int cx=width/2,cy=height/2-26;
+    const double radius=GalaxyMapRadius(width,height);
+    // Tilted four-arm spiral guides.
+    for(int arm=0;arm<4;++arm) {
+        bool havePrevious=false; Point previous={cx,cy};
+        for(int step=1;step<=70;++step) {
+            const double radial=0.04+0.96*step/70.0;
+            const double angle=arm*(PI*0.5)+radial*4.25;
+            const double x=std::cos(angle)*radial;
+            const double y=std::sin(angle)*radial*0.72;
+            double shiftX=0.0,shiftY=0.0;
+            if(leaving&&pendingGalaxyNode>=0&&pendingGalaxyNode<static_cast<int>(galaxySectorNodes.size())) {
+                shiftX=galaxySectorNodes[static_cast<std::size_t>(pendingGalaxyNode)].x*progress;
+                shiftY=galaxySectorNodes[static_cast<std::size_t>(pendingGalaxyNode)].y*progress;
+            }
+            const Point point={static_cast<int>(cx+(x-shiftX)*radius*scale),
+                               static_cast<int>(cy+(y-shiftY)*radius*scale)};
+            const Uint8 armAlpha=static_cast<Uint8>((entering?70+70*progress:125)*(leaving?1.0-progress:1.0));
+            SDL_SetRenderDrawColor(renderer,62,104,168,armAlpha);
+            if(havePrevious) SDL_RenderDrawLine(renderer,previous.x,previous.y,point.x,point.y);
+            previous=point; havePrevious=true;
         }
     }
-    if (InRect(GalaxyRerollRect(cx, cy), x, y)) {
-        galaxySectorSalt = RandomSeed();
-        RebuildGalaxySector();
-        SetSeedFieldFocus(false);
-        seedStatus.clear();
+    const int core=std::max(3,static_cast<int>(13.0*scale));
+    DrawGalaxyFilledCircle(renderer,cx,cy,core*4,{255,126,70,static_cast<Uint8>(alpha*0.10)});
+    DrawGalaxyFilledCircle(renderer,cx,cy,core*2,{255,178,100,static_cast<Uint8>(alpha*0.22)});
+    DrawGalaxyFilledCircle(renderer,cx,cy,core,{255,235,195,alpha});
+    DrawGalaxyFilledCircle(renderer,cx,cy,std::max(2,core/3),{255,255,238,alpha});
+    for(std::size_t i=0;i<galaxySectorNodes.size();++i) {
+        const GalaxyNodePreview& node=galaxySectorNodes[i];
+        const Point p=GalaxyNodeScreenPoint(node,width,height,scale,progress,leaving);
+        const int size=std::max(2,static_cast<int>(node.radius*(entering?0.75+progress*0.25:1.0)));
+        SDL_Color glow=node.color; glow.a=static_cast<Uint8>(alpha*0.20);
+        DrawGalaxyFilledCircle(renderer,p.x,p.y,size*4,glow);
+        glow.a=static_cast<Uint8>(alpha*0.42);
+        DrawGalaxyFilledCircle(renderer,p.x,p.y,size*2,glow);
+        glow.a=alpha; DrawGalaxyFilledCircle(renderer,p.x,p.y,size,glow);
+        if(static_cast<int>(i)==selectedGalaxyNode&&!leaving) {
+            SDL_SetRenderDrawColor(renderer,210,238,255,alpha);
+            SDL_Rect mark={p.x-size-4,p.y-size-4,(size+4)*2,(size+4)*2};
+            SDL_RenderDrawRect(renderer,&mark);
+        }
+    }
+    if(!leaving) {
+        DrawMenuText(renderer,font,"SPIRAL GALAXY  //  72 STAR SYSTEMS",cx,28,{165,222,255,255});
+        DrawSmallButton(renderer,font,GalaxySolRect(),"RETURN TO SOL");
+        DrawSmallButton(renderer,font,GalaxyRerollRect(width),"REROLL GALAXY");
+        int hovered=FindHoveredGalaxyNode(menuMouseX,menuMouseY,width,height);
+        if(hovered<0) hovered=selectedGalaxyNode;
+        if(hovered>=0&&hovered<static_cast<int>(galaxySectorNodes.size())) {
+            const GalaxyNodePreview& node=galaxySectorNodes[static_cast<std::size_t>(hovered)];
+            DrawMenuText(renderer,font,node.name+"  |  "+node.starType+"  |  "+
+                std::to_string(node.planetCount)+" planets  |  Seed "+std::to_string(node.seed),
+                cx,height-126,{224,236,249,255});
+        }
+        DrawMenuText(renderer,font,"ENTER SEED",cx-253,height-103,{190,213,238,255});
+        DrawSeedField(renderer,font,GalaxySeedFieldRect(cx,height));
+        DrawSmallButton(renderer,font,GalaxyJumpRect(cx,height),"JUMP");
+        if(!seedStatus.empty()) DrawMenuText(renderer,font,seedStatus,cx,height-34,{255,130,120,255});
+        else DrawMenuText(renderer,font,"Click a star to warp  |  G / ESC returns to your current system",
+                          cx,height-34,{132,166,196,255});
+    }
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_NONE);
+}
+bool HandleSystemOverlayClick(int x,int y,int width,int height) {
+    menuMouseX=x; menuMouseY=y;
+    if(galaxyTransition!=GalaxyTransitionState::None) return true;
+    const int cx=width/2;
+    const int hovered=FindHoveredGalaxyNode(x,y,width,height);
+    if(hovered>=0) {
+        selectedGalaxyNode=hovered; PlaySound(SoundEffect::UiClick);
+        BeginGalaxyWarp(galaxySectorNodes[static_cast<std::size_t>(hovered)].seed,hovered);
         return true;
     }
-    if (InRect(GalaxySolRect(cx, cy), x, y)) {
-        WarpFromOverlay(CLASSIC_SEED);
-        return true;
+    if(InRect(GalaxyRerollRect(width),x,y)) {
+        galaxySectorSalt=RandomSeed(); RebuildGalaxySector(); selectedGalaxyNode=0;
+        SetSeedFieldFocus(false); seedStatus.clear(); PlaySound(SoundEffect::UiClick); return true;
     }
-    if (InRect(GalaxySeedFieldRect(cx, cy), x, y)) {
-        SetSeedFieldFocus(true);
-        seedStatus.clear();
-        return true;
+    if(InRect(GalaxySolRect(),x,y)) {
+        PlaySound(SoundEffect::UiClick); BeginGalaxyWarp(CLASSIC_SEED,0); return true;
     }
-    if (InRect(GalaxyJumpRect(cx, cy), x, y)) {
-        SubmitOverlaySeed();
-        return true;
+    if(InRect(GalaxySeedFieldRect(cx,height),x,y)) {
+        SetSeedFieldFocus(true); seedStatus.clear(); return true;
+    }
+    if(InRect(GalaxyJumpRect(cx,height),x,y)) {
+        PlaySound(SoundEffect::UiClick); SubmitOverlaySeed(); return true;
     }
     SetSeedFieldFocus(false);
     return true;
 }
-
-bool HandleGalaxyHudClick(int x, int y, int width, int height) {
-    (void)width;
-    (void)height;
-    if (screenState != ScreenState::Playing || seedOverlayOpen) return false;
-    if (InRect(galaxyHudButtonRect, x, y)) {
-        ToggleSystemOverlay();
-        return true;
-    }
+bool HandleGalaxyHudClick(int x,int y,int width,int height) {
+    (void)width;(void)height;
+    if(screenState!=ScreenState::Playing||seedOverlayOpen) return false;
+    if(InRect(galaxyHudButtonRect,x,y)){ ToggleSystemOverlay(); return true; }
     return false;
 }
 
@@ -1202,7 +1237,7 @@ void DrawUpgradeShop(SDL_Renderer* renderer, TTF_Font* font, int width, int heig
     };
     const int levels[3] = {engineUpgradeLevel, weaponUpgradeLevel, laserUpgradeLevel};
     for (int i = 0; i < 3; ++i) {
-        SDL_Rect card = {cx - 350, cy - 112 + i * 88, 700, 76};
+        SDL_Rect card = {panel.x + 16, cy - 112 + i * 88, panel.w - 32, 76};
         const bool hovered = InRect(card, menuMouseX, menuMouseY);
         SDL_SetRenderDrawColor(renderer, hovered ? 21 : 12, hovered ? 48 : 31,
                                hovered ? 75 : 52, 250);
@@ -1210,8 +1245,8 @@ void DrawUpgradeShop(SDL_Renderer* renderer, TTF_Font* font, int width, int heig
         SDL_SetRenderDrawColor(renderer, hovered ? 112 : 60, hovered ? 188 : 112,
                                hovered ? 236 : 165, 255);
         SDL_RenderDrawRect(renderer, &card);
-        DrawMenuText(renderer, font, names[i], cx - 300, card.y + 8, {220, 237, 252, 255});
-        DrawMenuText(renderer, font, descriptions[i], cx - 300, card.y + 34, {145, 183, 211, 255});
+        DrawMenuTextLeft(renderer, font, names[i], panel.x + 24, card.y + 8, {220, 237, 252, 255});
+        DrawMenuTextLeft(renderer, font, descriptions[i], panel.x + 24, card.y + 34, {145, 183, 211, 255});
         const int level = levels[i];
         DrawMenuText(renderer, font, "Lv " + std::to_string(level) + "/5",
                      cx + 110, card.y + 8, {255, 220, 150, 255});
@@ -1258,172 +1293,150 @@ bool HandleUpgradeHudClick(int x, int y, int width, int height) {
 }
 
 void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height) {
-    if (screenState == ScreenState::Playing) return;
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(renderer, 2, 5, 15, 205);
-    SDL_Rect shade = {0, 0, width, height};
-    SDL_RenderFillRect(renderer, &shade);
-
-    const int cx = width / 2;
-    const int cy = height / 2;
-    const int panelHeight = screenState == ScreenState::Paused ? 500
-                      : (screenState == ScreenState::MainMenu ? 550 : 430);
-    SDL_Rect panel = {cx - 235, cy - panelHeight / 2, 470, panelHeight};
-    SDL_SetRenderDrawColor(renderer, 5, 15, 34, 248);
-    SDL_RenderFillRect(renderer, &panel);
-    SDL_SetRenderDrawColor(renderer, 71, 159, 225, 245);
-    SDL_RenderDrawRect(renderer, &panel);
-    SDL_Rect accent = {panel.x + 1, panel.y + 1, panel.w - 2, 4};
-    SDL_SetRenderDrawColor(renderer, 70, 198, 255, 255);
-    SDL_RenderFillRect(renderer, &accent);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
-
-    DrawMenuText(renderer, font, "SOLAR SYSTEM", cx, panel.y + 25,
-                 {145, 220, 255, 255});
-    DrawMenuText(renderer, font, "EXPLORATION // FLIGHT OPERATIONS", cx, panel.y + 54,
-                 {135, 157, 185, 255});
-
-    if (screenState == ScreenState::MainMenu) {
-        {
-            std::uint64_t previewSeed = 0;
-            std::string label = "SEED";
-            if (ParseSystemId(seedText, previewSeed)) {
-                const std::string tags = SeedTagString(previewSeed);
-                label += "   " + (tags.empty() ? std::string("[Single Star]") : tags);
-            }
-            DrawMenuText(renderer, font, label, cx, cy - 162, {220, 235, 249, 255});
-            DrawSeedField(renderer, font, SeedFieldRect(cx, cy - 134));
-            DrawSmallButton(renderer, font, SeedRandomRect(cx, cy - 134), "RANDOM SEED");
-            if (!seedStatus.empty())
-                DrawMenuText(renderer, font, seedStatus, cx, cy - 100, {255, 130, 120, 255});
+    if(screenState==ScreenState::Playing) return;
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer,2,5,15,205);
+    SDL_Rect shade={0,0,width,height}; SDL_RenderFillRect(renderer,&shade);
+    const int cx=width/2,cy=height/2;
+    const int panelHeight=screenState==ScreenState::MainMenu?650:
+        (screenState==ScreenState::Paused?620:(screenState==ScreenState::Mods?700:430));
+    SDL_Rect panel={cx-235,cy-panelHeight/2,470,panelHeight};
+    SDL_SetRenderDrawColor(renderer,5,15,34,248); SDL_RenderFillRect(renderer,&panel);
+    SDL_SetRenderDrawColor(renderer,71,159,225,245); SDL_RenderDrawRect(renderer,&panel);
+    SDL_Rect accent={panel.x+1,panel.y+1,panel.w-2,4};
+    SDL_SetRenderDrawColor(renderer,70,198,255,255); SDL_RenderFillRect(renderer,&accent);
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_NONE);
+    DrawMenuText(renderer,font,"SOLAR SYSTEM",cx,panel.y+25,{145,220,255,255});
+    DrawMenuText(renderer,font,"EXPLORATION // FLIGHT OPERATIONS",cx,panel.y+54,{135,157,185,255});
+    if(screenState==ScreenState::MainMenu) {
+        std::uint64_t previewSeed=0; std::string label="SEED";
+        if(ParseSystemId(seedText,previewSeed)) {
+            const std::string tags=SeedTagString(previewSeed);
+            label+="   "+(tags.empty()?std::string("[Single Star]"):tags);
         }
-        DrawMenuButton(renderer, font, cx, cy, -45, "START NEW GAME", true);
-        DrawMenuButton(renderer, font, cx, cy, 15, "CONTINUE SAVED GAME", false, hasSavedGame);
-        DrawMenuButton(renderer, font, cx, cy, 75, "SETTINGS");
-        DrawMenuButton(renderer, font, cx, cy, 135, "QUIT");
-        DrawMenuButton(renderer, font, cx, cy, 195, "GALAXY SECTOR MAP");
-        DrawMenuText(renderer, font, "Explore eight planets, nine moons and intercept intruders.",
-            cx, panel.y + panel.h - 35, {151, 181, 210, 255});
-    } else if (screenState == ScreenState::Paused) {
-        DrawMenuButton(renderer, font, cx, cy, -125, "RESUME FLIGHT", true);
-        DrawMenuButton(renderer, font, cx, cy, -65, "RESTART GAME");
-        DrawMenuButton(renderer, font, cx, cy, -5, "SAVE GAME");
-        DrawMenuButton(renderer, font, cx, cy, 55, "SETTINGS");
-        DrawMenuButton(renderer, font, cx, cy, 115, "MAIN MENU");
-        DrawMenuButton(renderer, font, cx, cy, 175, "QUIT");
-        DrawMenuText(renderer, font, "Progress saves score, coins and discoveries (not ship position).",
-            cx, panel.y + panel.h - 28, {151, 181, 210, 255});
-    } else if (screenState == ScreenState::Settings) {
-        const int left = cx - 130;
-        const int trackWidth = 260;
-        DrawMenuText(renderer, font, "MUSIC VOLUME  " + std::to_string(static_cast<int>(musicVolume * 100.0)) + "%",
-            cx, cy - 88, {220, 235, 249, 255});
-        DrawMenuText(renderer, font, "SFX VOLUME  " + std::to_string(static_cast<int>(sfxVolume * 100.0)) + "%",
-            cx, cy - 8, {220, 235, 249, 255});
-        SDL_Rect musicTrack = {left, cy - 48, trackWidth, 12};
-        SDL_Rect sfxTrack = {left, cy + 32, trackWidth, 12};
-        SDL_SetRenderDrawColor(renderer, 36, 51, 72, 255);
-        SDL_RenderFillRect(renderer, &musicTrack);
-        SDL_RenderFillRect(renderer, &sfxTrack);
-        musicTrack.w = static_cast<int>(trackWidth * musicVolume);
-        sfxTrack.w = static_cast<int>(trackWidth * sfxVolume);
-        SDL_SetRenderDrawColor(renderer, 72, 192, 255, 255);
-        SDL_RenderFillRect(renderer, &musicTrack);
-        SDL_SetRenderDrawColor(renderer, 255, 166, 89, 255);
-        SDL_RenderFillRect(renderer, &sfxTrack);
-        DrawMenuButton(renderer, font, cx, cy, 125, "BACK", true);
-        DrawMenuText(renderer, font, "Add WAV files to assets/audio/music and assets/audio/sfx.",
-            cx, panel.y + panel.h - 31, {151, 181, 210, 255});
+        DrawMenuText(renderer,font,label,cx,cy-162,{220,235,249,255});
+        DrawSeedField(renderer,font,SeedFieldRect(cx,cy-134));
+        DrawSmallButton(renderer,font,SeedRandomRect(cx,cy-134),"RANDOM SEED");
+        if(!seedStatus.empty()) DrawMenuText(renderer,font,seedStatus,cx,cy-100,{255,130,120,255});
+        DrawMenuButton(renderer,font,cx,cy,-45,"START NEW GAME",true);
+        DrawMenuButton(renderer,font,cx,cy,15,"CONTINUE SAVED GAME",false,hasSavedGame);
+        DrawMenuButton(renderer,font,cx,cy,75,"SETTINGS");
+        DrawMenuButton(renderer,font,cx,cy,135,"MODS");
+        DrawMenuButton(renderer,font,cx,cy,195,"QUIT");
+        DrawMenuButton(renderer,font,cx,cy,255,"GALAXY SECTOR MAP");
+        DrawMenuText(renderer,font,"Explore eight planets, nine moons and intercept intruders.",
+                     cx,panel.y+panel.h-24,{151,181,210,255});
+    } else if(screenState==ScreenState::Paused) {
+        DrawMenuButton(renderer,font,cx,cy,-125,"RESUME FLIGHT",true);
+        DrawMenuButton(renderer,font,cx,cy,-65,"RESTART GAME");
+        DrawMenuButton(renderer,font,cx,cy,-5,"SAVE GAME");
+        DrawMenuButton(renderer,font,cx,cy,55,"SETTINGS");
+        DrawMenuButton(renderer,font,cx,cy,115,"MODS");
+        DrawMenuButton(renderer,font,cx,cy,175,"MAIN MENU");
+        DrawMenuButton(renderer,font,cx,cy,235,"QUIT");
+        DrawMenuText(renderer,font,"Progress saves score, coins and discoveries (not ship position).",
+                     cx,panel.y+panel.h-22,{151,181,210,255});
+    } else if(screenState==ScreenState::Settings) {
+        const int left=cx-130,trackWidth=260;
+        DrawMenuText(renderer,font,"MUSIC VOLUME  "+std::to_string(static_cast<int>(musicVolume*100.0))+"%",
+                     cx,cy-88,{220,235,249,255});
+        DrawMenuText(renderer,font,"SFX VOLUME  "+std::to_string(static_cast<int>(sfxVolume*100.0))+"%",
+                     cx,cy-8,{220,235,249,255});
+        SDL_Rect musicTrack={left,cy-48,trackWidth,12},sfxTrack={left,cy+32,trackWidth,12};
+        SDL_SetRenderDrawColor(renderer,36,51,72,255); SDL_RenderFillRect(renderer,&musicTrack); SDL_RenderFillRect(renderer,&sfxTrack);
+        musicTrack.w=static_cast<int>(trackWidth*musicVolume); sfxTrack.w=static_cast<int>(trackWidth*sfxVolume);
+        SDL_SetRenderDrawColor(renderer,72,192,255,255); SDL_RenderFillRect(renderer,&musicTrack);
+        SDL_SetRenderDrawColor(renderer,255,166,89,255); SDL_RenderFillRect(renderer,&sfxTrack);
+        DrawMenuButton(renderer,font,cx,cy,125,"BACK",true);
+        DrawMenuText(renderer,font,"Audio files are optional in assets/audio/.",cx,panel.y+panel.h-31,{151,181,210,255});
+    } else if(screenState==ScreenState::Mods) {
+        DrawMenuText(renderer,font,"MOD MANAGER",cx,cy-178,{151,222,255,255});
+        DrawMenuText(renderer,font,"Enable add-ons, then reload to apply their assets.",cx,cy-151,{135,157,185,255});
+        const std::vector<ModInfo>& mods=GetDiscoveredMods();
+        const int pageSize=7;
+        const int pageCount=std::max(1,(static_cast<int>(mods.size())+pageSize-1)/pageSize);
+        modListPage=std::max(0,std::min(modListPage,pageCount-1));
+        const int first=modListPage*pageSize;
+        const int rows=std::min(pageSize,std::max(0,static_cast<int>(mods.size())-first));
+        if(mods.empty()) DrawMenuText(renderer,font,"No mods found. Add a folder containing mod.ini under mods/.",
+                                      cx,cy-35,{184,202,222,255});
+        for(int i=0;i<rows;++i) {
+            const ModInfo& mod=mods[static_cast<std::size_t>(first+i)];
+            SDL_Rect row={cx-205,cy-145+i*42,410,38};
+            SDL_SetRenderDrawColor(renderer,11,29,49,250); SDL_RenderFillRect(renderer,&row);
+            SDL_SetRenderDrawColor(renderer,mod.enabled?67:63,mod.enabled?154:89,mod.enabled?128:110,255);
+            SDL_RenderDrawRect(renderer,&row);
+            DrawMenuTextLeft(renderer,font,mod.name+"  v"+mod.version,row.x+12,row.y+4,{220,237,252,255});
+            DrawMenuTextLeft(renderer,font,FitTail(font,mod.description,260),row.x+12,row.y+22,{139,170,198,255});
+            DrawSmallButton(renderer,font,{row.x+row.w-100,row.y+4,88,30},mod.enabled?"ENABLED":"DISABLED");
+        }
+        DrawSmallButton(renderer,font,{cx-205,cy+160,110,30},"PREVIOUS");
+        DrawSmallButton(renderer,font,{cx+95,cy+160,110,30},"NEXT");
+        DrawMenuText(renderer,font,"Page "+std::to_string(modListPage+1)+" / "+std::to_string(pageCount)+
+                     "   |   "+std::to_string(mods.size())+" add-ons",cx,cy+196,{145,177,204,255});
+        DrawMenuButton(renderer,font,cx,cy,220,"RELOAD MODS",true);
+        DrawMenuButton(renderer,font,cx,cy,275,"BACK");
     }
 }
 
-bool HandleMenuClick(int x, int y, int width, int height) {
-    menuMouseX = x;
-    menuMouseY = y;
-    activeVolumeSlider = -1;
-    const int cx = width / 2;
-    const int cy = height / 2;
-    const auto hit = [cx, cy, x, y](int offset) {
-        const SDL_Rect r = MenuButtonRect(cx, cy, offset);
-        return x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
+bool HandleMenuClick(int x,int y,int width,int height) {
+    PlaySound(SoundEffect::UiClick);
+    menuMouseX=x; menuMouseY=y; activeVolumeSlider=-1;
+    const int cx=width/2,cy=height/2;
+    const auto hit=[cx,cy,x,y](int offset) {
+        const SDL_Rect r=MenuButtonRect(cx,cy,offset);
+        return x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h;
     };
-
-    // Seed controls exist on the main menu only.
-    if (screenState == ScreenState::MainMenu) {
-        if (InRect(SeedFieldRect(cx, cy - 134), x, y)) {
-            SetSeedFieldFocus(true);
-            seedStatus.clear();
-            return true;
-        }
+    if(screenState==ScreenState::MainMenu) {
+        if(InRect(SeedFieldRect(cx,cy-134),x,y)){ SetSeedFieldFocus(true); seedStatus.clear(); return true; }
         SetSeedFieldFocus(false);
-        if (InRect(SeedRandomRect(cx, cy - 134), x, y)) {
-            seedText = std::to_string(RandomSeed());   // fills the field; START uses it
-            seedStatus.clear();
-            return true;
+        if(InRect(SeedRandomRect(cx,cy-134),x,y)){ seedText=std::to_string(RandomSeed()); seedStatus.clear(); return true; }
+    } else SetSeedFieldFocus(false);
+    if(screenState==ScreenState::MainMenu) {
+        if(hit(-45)) {
+            std::uint64_t seed=0;
+            if(!ParseSystemId(seedText,seed)){ seedStatus="Enter a numeric Seed (digits only)"; return true; }
+            seedStatus.clear(); StartNewGame(); ResetSystemProgress(); WarpToSystem(seed); screenState=ScreenState::Playing; return true;
         }
-    } else {
-        SetSeedFieldFocus(false);
-    }
-
-    if (screenState == ScreenState::MainMenu) {
-        if (hit(-45)) {
-            std::uint64_t seed = 0;
-            if (!ParseSystemId(seedText, seed)) {
-                seedStatus = "Enter a numeric Seed (digits only)";
+        if(hit(15)&&hasSavedGame){ WarpToSystem(CLASSIC_SEED); LoadGame(); showHelp=false; showJournal=false;
+            screenState=ScreenState::Playing; isPaused=false; return true; }
+        if(hit(75)){ settingsReturnScreen=screenState; screenState=ScreenState::Settings; activeVolumeSlider=-1; return true; }
+        if(hit(135)){ modsReturnScreen=screenState; modListPage=0; ReloadModManager(); screenState=ScreenState::Mods; return true; }
+        if(hit(195)){ SDL_Event quit; SDL_zero(quit); quit.type=SDL_QUIT; SDL_PushEvent(&quit); return true; }
+        if(hit(255)){ ToggleSystemOverlay(); return true; }
+    } else if(screenState==ScreenState::Paused) {
+        if(hit(-125)){ screenState=ScreenState::Playing; isPaused=false; return true; }
+        if(hit(-65)){ const std::uint64_t seed=currentSystem.seed; StartNewGame(); ResetSystemProgress(); WarpToSystem(seed);
+            screenState=ScreenState::Playing; return true; }
+        if(hit(-5)){ routeStatus=SavePersistentProgress()?"Game saved successfully":"Could not write save file"; return true; }
+        if(hit(55)){ settingsReturnScreen=screenState; screenState=ScreenState::Settings; activeVolumeSlider=-1; return true; }
+        if(hit(115)){ modsReturnScreen=screenState; ReloadModManager(); screenState=ScreenState::Mods; return true; }
+        if(hit(175)){ screenState=ScreenState::MainMenu; isPaused=true; return true; }
+        if(hit(235)){ SDL_Event quit; SDL_zero(quit); quit.type=SDL_QUIT; SDL_PushEvent(&quit); return true; }
+    } else if(screenState==ScreenState::Settings) {
+        if(hit(125)){ screenState=settingsReturnScreen; return true; }
+        const int musicY=cy-48,sfxY=cy+32;
+        if(std::abs(y-musicY)<=16&&x>=cx-130&&x<=cx+130){ activeVolumeSlider=0; musicVolume=VolumeFromMouse(x,width)/100.0;
+            SetAudioVolumes(musicVolume,sfxVolume); return true; }
+        if(std::abs(y-sfxY)<=16&&x>=cx-130&&x<=cx+130){ activeVolumeSlider=1; sfxVolume=VolumeFromMouse(x,width)/100.0;
+            SetAudioVolumes(musicVolume,sfxVolume); return true; }
+    } else if(screenState==ScreenState::Mods) {
+        const std::vector<ModInfo>& mods=GetDiscoveredMods();
+        const int pageSize=7;
+        const int pageCount=std::max(1,(static_cast<int>(mods.size())+pageSize-1)/pageSize);
+        modListPage=std::max(0,std::min(modListPage,pageCount-1));
+        const int first=modListPage*pageSize;
+        for(int i=0;i<std::min(pageSize,static_cast<int>(mods.size())-first);++i) {
+            const SDL_Rect toggle={cx+105,cy-141+i*42,88,30};
+            if(InRect(toggle,x,y)){
+                SetModEnabled(static_cast<std::size_t>(first+i),!mods[static_cast<std::size_t>(first+i)].enabled);
                 return true;
             }
-            seedStatus.clear();
-            StartNewGame();
-            ResetSystemProgress();   // new game wipes every system's discoveries
-            WarpToSystem(seed);
-            screenState = ScreenState::Playing;
-            return true;
         }
-        if (hit(15) && hasSavedGame) {
-            WarpToSystem(CLASSIC_SEED);  // saves describe the classic Sol campaign
-            LoadGame();
-            showHelp = false;
-            showJournal = false;
-            screenState = ScreenState::Playing;
-            isPaused = false;
-            return true;
-        }
-        if (hit(75)) { settingsReturnScreen = screenState; screenState = ScreenState::Settings; activeVolumeSlider = -1; return true; }
-        if (hit(135)) { SDL_Event quit; SDL_zero(quit); quit.type = SDL_QUIT; SDL_PushEvent(&quit); return true; }
-        if (hit(195)) { ToggleSystemOverlay(); return true; }
-    } else if (screenState == ScreenState::Paused) {
-        if (hit(-125)) { screenState = ScreenState::Playing; isPaused = false; return true; }
-        if (hit(-65)) {
-            const std::uint64_t seed = currentSystem.seed;   // restart the *current* system
-            StartNewGame();
-            ResetSystemProgress();
-            WarpToSystem(seed);
-            screenState = ScreenState::Playing;
-            return true;
-        }
-        if (hit(-5)) { routeStatus = SavePersistentProgress() ? "Game saved successfully" : "Could not write save file"; return true; }
-        if (hit(55)) { settingsReturnScreen = screenState; screenState = ScreenState::Settings; activeVolumeSlider = -1; return true; }
-        if (hit(115)) { screenState = ScreenState::MainMenu; isPaused = true; return true; }
-        if (hit(175)) { SDL_Event quit; SDL_zero(quit); quit.type = SDL_QUIT; SDL_PushEvent(&quit); return true; }
-    } else if (screenState == ScreenState::Settings) {
-        if (hit(125)) {
-            screenState = settingsReturnScreen;
-            return true;
-        }
-        const int sliderYMusic = cy - 48;
-        const int sliderYSfx = cy + 32;
-        if (std::abs(y - sliderYMusic) <= 16 && x >= cx - 130 && x <= cx + 130) {
-            activeVolumeSlider = 0;
-            musicVolume = VolumeFromMouse(x, width) / 100.0;
-            SetAudioVolumes(musicVolume, sfxVolume);
-            return true;
-        }
-        if (std::abs(y - sliderYSfx) <= 16 && x >= cx - 130 && x <= cx + 130) {
-            activeVolumeSlider = 1;
-            sfxVolume = VolumeFromMouse(x, width) / 100.0;
-            SetAudioVolumes(musicVolume, sfxVolume);
-            return true;
-        }
+        if(InRect({cx-205,cy+160,110,30},x,y)){ modListPage=std::max(0,modListPage-1); return true; }
+        if(InRect({cx+95,cy+160,110,30},x,y)){ modListPage=std::min(pageCount-1,modListPage+1); return true; }
+        if(hit(220)){ ReloadModManager(); return true; }
+        if(hit(275)){ screenState=modsReturnScreen; return true; }
     }
     return false;
 }
@@ -1445,7 +1458,10 @@ void EndMenuMouseInteraction() {
     if (changedVolume) SaveAudioSettings();
 }
 
-void CloseMenuScreen() { screenState = settingsReturnScreen; }
+void CloseMenuScreen() {
+    if(screenState==ScreenState::Mods) screenState=modsReturnScreen;
+    else screenState=settingsReturnScreen;
+}
 
 void DestroyMenuCaches() {
     DestroyTextCache(systemSeedCache);
