@@ -373,4 +373,529 @@ void UpdateProjectiles(double realDeltaSeconds, double simulationDelta) {
     }
 }
 
+
+
+namespace {
+
+struct RadarCandidate {
+    RadarTargetType type;
+    int index;
+    double distanceSquared;
+};
+
+WorldPoint MissileTargetPosition(const GuidedMissile& missile,
+                                  double& targetRadius) {
+    targetRadius = 0.0;
+    if (missile.variant == MissileVariant::Kr1B) {
+        if (missile.targetIndex < 0 || missile.targetIndex >= activeMoonCount)
+            return missile.position;
+        targetRadius = moons[missile.targetIndex].baseSize;
+        return MoonWorldPosition(missile.targetIndex);
+    }
+    if (missile.targetIndex < 0 ||
+        missile.targetIndex >= static_cast<int>(enemyShips.size()))
+        return missile.position;
+    const EnemyShip& enemy = enemyShips[static_cast<std::size_t>(missile.targetIndex)];
+    if (!enemy.active) return missile.position;
+    const double dx = enemy.position.x - missile.position.x;
+    const double dz = enemy.position.z - missile.position.z;
+    const double distance = std::sqrt(dx * dx + dz * dz);
+    const double eta = std::min(4.0, distance / std::max(1.0, missile.speed));
+    targetRadius = enemy.radius;
+    return {enemy.position.x + std::cos(enemy.heading) * enemy.speed * eta,
+            enemy.position.z + std::sin(enemy.heading) * enemy.speed * eta};
+}
+
+WorldPoint RadarTargetVelocity() {
+    if (radarLockedType == RadarTargetType::EnemyShip &&
+        radarLockedIndex >= 0 &&
+        radarLockedIndex < static_cast<int>(enemyShips.size())) {
+        const EnemyShip& enemy = enemyShips[static_cast<std::size_t>(radarLockedIndex)];
+        return {std::cos(enemy.heading) * enemy.speed,
+                std::sin(enemy.heading) * enemy.speed};
+    }
+    if (radarLockedType == RadarTargetType::Moon &&
+        radarLockedIndex >= 0 && radarLockedIndex < activeMoonCount) {
+        const Moon& moon = moons[radarLockedIndex];
+        const Planet& parent = planets[moon.parentPlanet];
+        const double orbitalScale = fastForwardOrbits ? 5.0 : 1.0;
+        const double parentRate = parent.speed * 60.0 * orbitalScale;
+        const double moonRate = moon.speed * 60.0 * orbitalScale;
+        return {
+            -parent.orbitRadius * std::sin(parent.angle) * parentRate -
+                moon.orbitRadius * std::sin(moon.angle) * moonRate,
+             parent.orbitRadius * std::cos(parent.angle) * parentRate +
+                moon.orbitRadius * std::cos(moon.angle) * moonRate
+        };
+    }
+    return {0.0, 0.0};
+}
+
+bool IsRadarTargetValid(RadarTargetType type, int index,
+                        double rangeSquared, bool requireCone) {
+    WorldPoint position = {0.0, 0.0};
+    if (type == RadarTargetType::EnemyShip) {
+        if (index < 0 || index >= static_cast<int>(enemyShips.size()) ||
+            !enemyShips[static_cast<std::size_t>(index)].active) return false;
+        position = enemyShips[static_cast<std::size_t>(index)].position;
+    } else if (type == RadarTargetType::Moon) {
+        if (index < 0 || index >= activeMoonCount) return false;
+        position = MoonWorldPosition(index);
+    } else return false;
+
+    const double dx = position.x - shipPosition.x;
+    const double dz = position.z - shipPosition.z;
+    const double distanceSquared = dx * dx + dz * dz;
+    if (distanceSquared > rangeSquared) return false;
+    if (!requireCone) return true;
+    const double targetAngle = std::atan2(dz, dx);
+    const double angleError = std::atan2(
+        std::sin(targetAngle - shipHeading),
+        std::cos(targetAngle - shipHeading));
+    return std::abs(angleError) <= PI / 3.0;
+}
+
+std::vector<RadarCandidate> FindRadarCandidates() {
+    std::vector<RadarCandidate> candidates;
+    const double maxRange = std::max(1100.0, enemyAutoLockRange * 5.5);
+    const double rangeSquared = maxRange * maxRange;
+    const auto add = [&](RadarTargetType type, int index,
+                         const WorldPoint& position) {
+        const double dx = position.x - shipPosition.x;
+        const double dz = position.z - shipPosition.z;
+        const double distanceSquared = dx * dx + dz * dz;
+        if (distanceSquared > rangeSquared) return;
+        const double angle = std::atan2(dz, dx);
+        const double error = std::atan2(std::sin(angle - shipHeading),
+                                         std::cos(angle - shipHeading));
+        if (std::abs(error) > PI / 3.0) return;
+        RadarCandidate candidate = {type, index, distanceSquared};
+        candidates.push_back(candidate);
+    };
+    for (std::size_t i = 0; i < enemyShips.size(); ++i) {
+        if (enemyShips[i].active)
+            add(RadarTargetType::EnemyShip, static_cast<int>(i),
+                enemyShips[i].position);
+    }
+    for (int i = 0; i < activeMoonCount; ++i)
+        add(RadarTargetType::Moon, i, MoonWorldPosition(i));
+
+    std::sort(candidates.begin(), candidates.end(),
+        [](const RadarCandidate& a, const RadarCandidate& b) {
+            return a.distanceSquared < b.distanceSquared;
+        });
+    return candidates;
+}
+
+bool AcquireRadarTarget(bool cycle) {
+    const std::vector<RadarCandidate> candidates = FindRadarCandidates();
+    if (candidates.empty()) {
+        radarLockedType = RadarTargetType::None;
+        radarLockedIndex = -1;
+        routeStatus = "Active radar: no targets in the forward cone";
+        return false;
+    }
+
+    std::size_t selected = 0;
+    if (cycle && radarLockedType != RadarTargetType::None) {
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            if (candidates[i].type == radarLockedType &&
+                candidates[i].index == radarLockedIndex) {
+                selected = (i + 1) % candidates.size();
+                break;
+            }
+        }
+    }
+    radarLockedType = candidates[selected].type;
+    radarLockedIndex = candidates[selected].index;
+    routeStatus = "Radar lock: " + RadarLockName() + " acquired";
+    return true;
+}
+
+void AddMissileDetonation(const WorldPoint& position, double radius,
+                          bool seismic) {
+    SpawnCollisionBurst(position.x, position.z);
+    SpawnRewardBurst(position.x, position.z);
+    ArrivalEffect effect;
+    effect.x = position.x;
+    effect.z = position.z;
+    effect.baseRadius = radius;
+    effect.life = seismic ? 2.1 : 1.25;
+    effect.maxLife = effect.life;
+    arrivalEffects.push_back(effect);
+}
+
+bool MissileTouchesCelestial(const WorldPoint& point, int targetMoonIndex,
+                             bool& targetMoonHit, WorldPoint& impact,
+                             double& impactRadius) {
+    targetMoonHit = false;
+    const int star = StarOverlapping(point.x, point.z, 1.8);
+    if (star >= 0) {
+        impact = currentSystem.stars[star].position;
+        impactRadius = currentSystem.stars[star].radius;
+        return true;
+    }
+    for (int i = 0; i < activePlanetCount; ++i) {
+        const WorldPoint body = PlanetWorldPosition(i);
+        const double dx = point.x - body.x;
+        const double dz = point.z - body.z;
+        const double hit = planets[i].baseSize + 1.8;
+        if (dx * dx + dz * dz <= hit * hit) {
+            impact = point;
+            impactRadius = planets[i].baseSize;
+            return true;
+        }
+    }
+    for (int i = 0; i < activeMoonCount; ++i) {
+        const WorldPoint body = MoonWorldPosition(i);
+        const double dx = point.x - body.x;
+        const double dz = point.z - body.z;
+        const double hit = moons[i].baseSize + 1.8;
+        if (dx * dx + dz * dz <= hit * hit) {
+            impact = point;
+            impactRadius = moons[i].baseSize;
+            targetMoonHit = (i == targetMoonIndex);
+            return true;
+        }
+    }
+    return false;
+}
+
+void AwardKr1BSeismicImpact(int moonIndex, const WorldPoint& impact) {
+    if (moonIndex < 0 || moonIndex >= activeMoonCount) return;
+    const std::string moonName = moons[moonIndex].name;
+    const int rewardIndex = PLANET_COUNT + moonIndex + 1;
+    if (rewardIndex >= 0 && rewardIndex < DISCOVERY_COUNT)
+        rewardClaimed[rewardIndex] = true;
+    score += 15;
+    coins += 5;
+    journalEntries.push_back("Kr-1B seismic impact: " + moonName +
+                             "  |  +15 score  |  +5 coins");
+    AddMissileDetonation(impact, moons[moonIndex].baseSize + 18.0, true);
+    routeStatus = "Kr-1B seismic impact on " + moonName +
+                  "  |  +15 SCORE  |  +5 COINS";
+    PlaySound(SoundEffect::Discovery);
+    SaveGame();
+}
+
+void UpdateMissileReload(double realDeltaSeconds) {
+    missileLaunchCooldown = std::max(0.0, missileLaunchCooldown - realDeltaSeconds);
+    if (kr1EAmmo < kr1EMaxAmmo) {
+        if (kr1EReloadTimer <= 0.0) kr1EReloadTimer = 12.0;
+        kr1EReloadTimer = std::max(0.0, kr1EReloadTimer - realDeltaSeconds);
+        if (kr1EReloadTimer <= 0.0) {
+            ++kr1EAmmo;
+            if (kr1EAmmo < kr1EMaxAmmo) kr1EReloadTimer = 12.0;
+        }
+    } else kr1EReloadTimer = 0.0;
+
+    if (kr1BAmmo < kr1BMaxAmmo) {
+        if (kr1BReloadTimer <= 0.0) kr1BReloadTimer = 15.0;
+        kr1BReloadTimer = std::max(0.0, kr1BReloadTimer - realDeltaSeconds);
+        if (kr1BReloadTimer <= 0.0) {
+            ++kr1BAmmo;
+            if (kr1BAmmo < kr1BMaxAmmo) kr1BReloadTimer = 15.0;
+        }
+    } else kr1BReloadTimer = 0.0;
+}
+
+} // namespace
+
+void ToggleActiveRadar(bool forceOff) {
+    if (screenState != ScreenState::Playing || isPaused) return;
+    if (forceOff) {
+        radarActive = false;
+        radarLockedType = RadarTargetType::None;
+        radarLockedIndex = -1;
+        routeStatus = "Active radar switched off";
+        return;
+    }
+    if (!radarActive) {
+        radarActive = true;
+        radarSweepAngle = -PI / 3.0;
+        AcquireRadarTarget(false);
+    } else {
+        AcquireRadarTarget(true);
+    }
+}
+
+void UpdateActiveRadar(double realDeltaSeconds) {
+    if (!radarActive || screenState != ScreenState::Playing || isPaused) return;
+    radarSweepAngle += 2.4 * realDeltaSeconds;
+    if (radarSweepAngle > PI / 3.0) radarSweepAngle = -PI / 3.0;
+    const double maxRange = std::max(1100.0, enemyAutoLockRange * 5.5);
+    if (!IsRadarTargetValid(radarLockedType, radarLockedIndex,
+                            maxRange * maxRange, false)) {
+        radarLockedType = RadarTargetType::None;
+        radarLockedIndex = -1;
+        radarAcquireElapsed += realDeltaSeconds;
+        if (radarAcquireElapsed >= 0.35) {
+            radarAcquireElapsed = 0.0;
+            AcquireRadarTarget(false);
+        }
+    }
+}
+
+WorldPoint RadarLockedTargetPosition() {
+    if (radarLockedType == RadarTargetType::EnemyShip &&
+        radarLockedIndex >= 0 &&
+        radarLockedIndex < static_cast<int>(enemyShips.size()))
+        return enemyShips[static_cast<std::size_t>(radarLockedIndex)].position;
+    if (radarLockedType == RadarTargetType::Moon &&
+        radarLockedIndex >= 0 && radarLockedIndex < activeMoonCount)
+        return MoonWorldPosition(radarLockedIndex);
+    return {0.0, 0.0};
+}
+
+std::string RadarLockName() {
+    if (radarLockedType == RadarTargetType::EnemyShip &&
+        radarLockedIndex >= 0 &&
+        radarLockedIndex < static_cast<int>(enemyShips.size()))
+        return std::string("ENEMY ") + std::to_string(radarLockedIndex + 1);
+    if (radarLockedType == RadarTargetType::Moon &&
+        radarLockedIndex >= 0 && radarLockedIndex < activeMoonCount)
+        return std::string(moons[radarLockedIndex].name) + " (MOON)";
+    return "NO LOCK";
+}
+
+double RadarLockedRange() {
+    if (radarLockedType == RadarTargetType::None) return 0.0;
+    const WorldPoint target = RadarLockedTargetPosition();
+    const double dx = target.x - shipPosition.x;
+    const double dz = target.z - shipPosition.z;
+    return std::sqrt(dx * dx + dz * dz) * 1000.0;
+}
+
+double RadarLockedClosureRate() {
+    if (radarLockedType == RadarTargetType::None) return 0.0;
+    const WorldPoint target = RadarLockedTargetPosition();
+    const WorldPoint velocity = RadarTargetVelocity();
+    const double dx = target.x - shipPosition.x;
+    const double dz = target.z - shipPosition.z;
+    const double distance = std::max(1e-6, std::sqrt(dx * dx + dz * dz));
+    const double relativeX = velocity.x - shipVelocity.x;
+    const double relativeZ = velocity.z - shipVelocity.z;
+    return -(relativeX * dx + relativeZ * dz) / distance * 1000.0;
+}
+
+void LaunchGuidedMissile() {
+    if (screenState != ScreenState::Playing || isPaused ||
+        shipHealth <= 0 || missileLaunchCooldown > 0.0) return;
+    if (!radarActive || radarLockedType == RadarTargetType::None) {
+        routeStatus = "Missile launch denied: acquire an active radar lock first";
+        return;
+    }
+
+    GuidedMissile missile;
+    missile.position = {
+        shipPosition.x + std::cos(shipHeading) * (SHIP_HALF_LENGTH + 3.5),
+        shipPosition.z + std::sin(shipHeading) * (SHIP_HALF_LENGTH + 3.5)
+    };
+    missile.heading = shipHeading;
+    missile.velocity = {std::cos(shipHeading) * missile.speed,
+                        std::sin(shipHeading) * missile.speed};
+    missile.maxLife = missile.life;
+    missile.trail.reserve(28);
+
+    if (radarLockedType == RadarTargetType::EnemyShip) {
+        if (kr1EAmmo <= 0) {
+            routeStatus = "Kr-1E bay empty - reloading";
+            return;
+        }
+        missile.variant = MissileVariant::Kr1E;
+        missile.targetIndex = radarLockedIndex;
+        --kr1EAmmo;
+        if (kr1EReloadTimer <= 0.0) kr1EReloadTimer = 12.0;
+        routeStatus = "KR-1E launched: radar-guided anti-ship intercept";
+    } else if (radarLockedType == RadarTargetType::Moon) {
+        if (kr1BAmmo <= 0) {
+            routeStatus = "Kr-1B bay empty - reloading";
+            return;
+        }
+        missile.variant = MissileVariant::Kr1B;
+        missile.targetIndex = radarLockedIndex;
+        --kr1BAmmo;
+        if (kr1BReloadTimer <= 0.0) kr1BReloadTimer = 15.0;
+        routeStatus = std::string("KR-1B launched: orbital seismic strike on ") +
+                      moons[radarLockedIndex].name;
+    } else return;
+
+    guidedMissiles.push_back(missile);
+    missileLaunchCooldown = 0.55;
+    PlaySound(SoundEffect::Laser);
+}
+
+void UpdateGuidedMissiles(double realDeltaSeconds) {
+    if (!std::isfinite(realDeltaSeconds) || realDeltaSeconds <= 0.0) return;
+    UpdateMissileReload(realDeltaSeconds);
+
+    for (GuidedMissile& missile : guidedMissiles) {
+        if (!missile.active) continue;
+        missile.life -= realDeltaSeconds;
+        missile.replanElapsed += realDeltaSeconds;
+        if (missile.life <= 0.0) {
+            AddMissileDetonation(missile.position, 7.0, false);
+            missile.active = false;
+            continue;
+        }
+
+        double targetRadius = 0.0;
+        WorldPoint target = MissileTargetPosition(missile, targetRadius);
+        if (missile.variant == MissileVariant::Kr1E) {
+            if (missile.targetIndex < 0 ||
+                missile.targetIndex >= static_cast<int>(enemyShips.size()) ||
+                !enemyShips[static_cast<std::size_t>(missile.targetIndex)].active) {
+                missile.active = false;
+                continue;
+            }
+        } else if (missile.targetIndex < 0 ||
+                   missile.targetIndex >= activeMoonCount) {
+            missile.active = false;
+            continue;
+        }
+
+        const double targetDx = target.x - missile.position.x;
+        const double targetDz = target.z - missile.position.z;
+        const double targetDistance = std::sqrt(targetDx * targetDx +
+                                                targetDz * targetDz);
+        if (missile.route.empty() || missile.replanElapsed >= 0.65) {
+            WorldPoint routeGoal = target;
+            if (missile.variant == MissileVariant::Kr1B && targetDistance > targetRadius + 24.0) {
+                const double inverse = 1.0 / std::max(1e-6, targetDistance);
+                const double stagingRadius = targetRadius + 34.0;
+                routeGoal = {target.x - targetDx * inverse * stagingRadius,
+                             target.z - targetDz * inverse * stagingRadius};
+            } else if (missile.variant == MissileVariant::Kr1E &&
+                       targetDistance > targetRadius + 10.0) {
+                const double inverse = 1.0 / std::max(1e-6, targetDistance);
+                routeGoal = {target.x - targetDx * inverse * (targetRadius + 4.0),
+                             target.z - targetDz * inverse * (targetRadius + 4.0)};
+            }
+            std::vector<WorldPoint> route;
+            if (FindSafeRoute(missile.position, routeGoal, -2, route) &&
+                route.size() > 1) {
+                missile.route.swap(route);
+                missile.routeIndex = 1;
+            } else {
+                missile.route.clear();
+                missile.routeIndex = 0;
+            }
+            missile.replanElapsed = 0.0;
+        }
+
+        WorldPoint aimPoint = target;
+        if (missile.variant == MissileVariant::Kr1B &&
+            targetDistance > targetRadius + 24.0 &&
+            !missile.route.empty() && missile.routeIndex < missile.route.size()) {
+            aimPoint = missile.route[missile.routeIndex];
+        } else if (missile.variant == MissileVariant::Kr1E &&
+                   targetDistance > targetRadius + 10.0 &&
+                   !missile.route.empty() && missile.routeIndex < missile.route.size()) {
+            aimPoint = missile.route[missile.routeIndex];
+        }
+        if (missile.routeIndex < missile.route.size()) {
+            const WorldPoint waypoint = missile.route[missile.routeIndex];
+            const double wx = waypoint.x - missile.position.x;
+            const double wz = waypoint.z - missile.position.z;
+            if (wx * wx + wz * wz <= 14.0 * 14.0) {
+                ++missile.routeIndex;
+                if (missile.routeIndex < missile.route.size())
+                    aimPoint = missile.route[missile.routeIndex];
+                else aimPoint = target;
+            }
+        }
+
+        // The final homing leg is allowed to enter the selected moon, while
+        // every other planet, moon and stellar clearance remains an obstacle.
+        if (missile.variant == MissileVariant::Kr1B &&
+            targetDistance <= targetRadius + 64.0 &&
+            MissilePathPointHasClearance(target.x, target.z, missile.targetIndex))
+            aimPoint = target;
+
+        const double desiredHeading = std::atan2(
+            aimPoint.z - missile.position.z,
+            aimPoint.x - missile.position.x);
+        const double error = std::atan2(
+            std::sin(desiredHeading - missile.heading),
+            std::cos(desiredHeading - missile.heading));
+        const double maxTurn = missile.maxTurnRate * realDeltaSeconds;
+        const double turn = std::max(-maxTurn, std::min(maxTurn, error));
+        missile.heading = std::atan2(std::sin(missile.heading + turn),
+                                     std::cos(missile.heading + turn));
+        missile.velocity = {std::cos(missile.heading) * missile.speed,
+                            std::sin(missile.heading) * missile.speed};
+
+        const double travel = missile.speed * realDeltaSeconds;
+        const int steps = std::max(1, static_cast<int>(std::ceil(travel / 3.5)));
+        const double stepX = missile.velocity.x * realDeltaSeconds / steps;
+        const double stepZ = missile.velocity.z * realDeltaSeconds / steps;
+        bool impacted = false;
+        for (int step = 0; step < steps && !impacted; ++step) {
+            missile.position.x += stepX;
+            missile.position.z += stepZ;
+
+            bool targetMoonHit = false;
+            WorldPoint impact = missile.position;
+            double impactRadius = 7.0;
+            const int exemptMoon = missile.variant == MissileVariant::Kr1B
+                ? missile.targetIndex : -1;
+            if (MissileTouchesCelestial(missile.position, exemptMoon,
+                                        targetMoonHit, impact, impactRadius)) {
+                if (targetMoonHit && missile.variant == MissileVariant::Kr1B)
+                    AwardKr1BSeismicImpact(missile.targetIndex, impact);
+                else
+                    AddMissileDetonation(impact, impactRadius + 9.0, false);
+                missile.active = false;
+                impacted = true;
+                continue;
+            }
+
+            if (missile.variant == MissileVariant::Kr1B) {
+                const WorldPoint moon = MoonWorldPosition(missile.targetIndex);
+                const double dx = missile.position.x - moon.x;
+                const double dz = missile.position.z - moon.z;
+                const double hit = moons[missile.targetIndex].baseSize + 1.8;
+                if (dx * dx + dz * dz <= hit * hit) {
+                    AwardKr1BSeismicImpact(missile.targetIndex, missile.position);
+                    missile.active = false;
+                    impacted = true;
+                }
+            } else {
+                EnemyShip& enemy = enemyShips[static_cast<std::size_t>(missile.targetIndex)];
+                const double dx = missile.position.x - enemy.position.x;
+                const double dz = missile.position.z - enemy.position.z;
+                const double hit = enemy.radius + 3.0;
+                if (dx * dx + dz * dz <= hit * hit) {
+                    AddMissileDetonation(missile.position, enemy.radius * 3.2, false);
+                    enemy.hullIntegrity -= 3.5;
+                    if (enemy.hullIntegrity <= 0.0) {
+                        SpawnRewardBurst(enemy.position.x, enemy.position.z);
+                        ++score;
+                        const int bountyCoins = 1 + bountyDiscoveryMagnetUpgradeLevel;
+                        coins += bountyCoins;
+                        ScheduleEnemyRespawn(enemy);
+                        routeStatus = "Kr-1E warhead destroyed enemy ship! +1 score, +" +
+                            std::to_string(bountyCoins) + " coins";
+                    } else {
+                        routeStatus = "Kr-1E high-explosive warhead hit: enemy hull damaged";
+                    }
+                    missile.active = false;
+                    impacted = true;
+                }
+            }
+        }
+
+        missile.trailSampleElapsed += realDeltaSeconds;
+        if (!impacted && missile.trailSampleElapsed >= 0.035) {
+            missile.trailSampleElapsed = 0.0;
+            missile.trail.push_back(missile.position);
+            while (missile.trail.size() > 28) missile.trail.erase(missile.trail.begin());
+        }
+    }
+
+    guidedMissiles.erase(std::remove_if(guidedMissiles.begin(), guidedMissiles.end(),
+        [](const GuidedMissile& missile) { return !missile.active; }),
+        guidedMissiles.end());
+}
+
 } // namespace solar
