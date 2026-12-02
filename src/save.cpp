@@ -1,6 +1,7 @@
 #include "solar_system/save.h"
 #include "solar_system/combat.h"
 #include "solar_system/navigation.h"
+#include "settings.h"
 #include <algorithm>
 #include <fstream>
 #include <string>
@@ -19,11 +20,7 @@ std::string SavePath() {
 }
 
 std::string DisplaySettingsPath() {
-    char* directory = SDL_GetPrefPath("PortableSolarSystem", "SolarSystem");
-    if (directory == nullptr) return "solar_system_display.dat";
-    const std::string path = std::string(directory) + "solar_system_display.dat";
-    SDL_free(directory);
-    return path;
+    return AdvancedSettingsPath();
 }
 
 void ResetWorldForFreshSession() {
@@ -67,22 +64,11 @@ void ResetWorldForFreshSession() {
 }
 
 bool SaveDisplaySettings() {
-    std::ofstream out(DisplaySettingsPath().c_str(), std::ios::out | std::ios::trunc);
-    if (!out) return false;
-    out << "SOLAR_DISPLAY_SETTINGS 1\n" << (fullscreenEnabled ? '1' : '0') << '\n';
-    return static_cast<bool>(out);
+    return SaveAdvancedSettings();
 }
 
 bool LoadDisplaySettings() {
-    std::ifstream in(DisplaySettingsPath().c_str());
-    if (!in) return false;
-    std::string magic;
-    int version = 0;
-    char fullscreen = '0';
-    if (!(in >> magic >> version >> fullscreen) ||
-        magic != "SOLAR_DISPLAY_SETTINGS" || version != 1) return false;
-    fullscreenEnabled = fullscreen == '1';
-    return true;
+    return LoadAdvancedSettings();
 }
 
 bool SaveGame() {

@@ -19,6 +19,7 @@ find_package(Threads REQUIRED)
 add_executable(solar_system
     src/main.cpp
     src/game_state.cpp
+    src/settings.cpp
     src/platform.cpp
     src/world.cpp
     src/render_assets.cpp

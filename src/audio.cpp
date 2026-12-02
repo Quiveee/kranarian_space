@@ -1,5 +1,6 @@
 #include "solar_system/audio.h"
 #include "solar_system/mod_manager.h"
+#include "settings.h"
 #include "miniaudio.h"
 #include <algorithm>
 #include <array>
@@ -48,29 +49,6 @@ const char* EffectFileName(std::size_t effect) {
         "sfx_boost.wav", "sfx_laser.wav", "sfx_ui_click.wav"
     };
     return effect < EFFECT_COUNT ? names[effect] : nullptr;
-}
-
-std::string UserSettingsDirectory() {
-    char* directory = SDL_GetPrefPath("PortableSolarSystem", "SolarSystem");
-    if (directory == nullptr) return std::string();
-    const std::string result(directory);
-    SDL_free(directory);
-    return result;
-}
-
-std::string UserSettingsPath() {
-    const std::string directory = UserSettingsDirectory();
-    return directory.empty() ? "solar_system_audio.cfg" : directory + "audio_settings.cfg";
-}
-
-void LoadAudioSettings() {
-    std::ifstream input(UserSettingsPath().c_str());
-    double music = musicVolume;
-    double sfx = sfxVolume;
-    if (input >> music >> sfx) {
-        musicVolume = std::max(0.0, std::min(1.0, music));
-        sfxVolume = std::max(0.0, std::min(1.0, sfx));
-    }
 }
 
 std::string AssetPath(const std::string& relativePath) {
@@ -285,7 +263,6 @@ void ApplyVolumes() {
 } // namespace
 
 bool InitializeAudio() {
-    LoadAudioSettings();
     ma_engine_config config = ma_engine_config_init();
     if (ma_engine_init(&config, &gAudio.engine) != MA_SUCCESS) {
         gAudio.engineInitialized = false;
@@ -306,8 +283,7 @@ void ReloadAudioAssets() {
 }
 
 void SaveAudioSettings() {
-    std::ofstream output(UserSettingsPath().c_str(), std::ios::out | std::ios::trunc);
-    if (output) output << musicVolume << '\n' << sfxVolume << '\n';
+    SaveAdvancedSettings();
 }
 
 void ShutdownAudio() {
