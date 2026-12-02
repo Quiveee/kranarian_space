@@ -121,10 +121,12 @@ int main(int, char**) {
                     break;
 
                 case SDL_TEXTINPUT:
-                    HandleSystemTextInput(event.text.text);
+                    if (!HandleAdvancedSettingsTextInput(event.text.text))
+                        HandleSystemTextInput(event.text.text);
                     break;
 
                 case SDL_KEYDOWN:
+                    if (HandleAdvancedSettingsKeyDown(event.key.keysym.sym)) break;
                     // The System-ID field / overlay gets first refusal on every key.
                     if (HandleSystemKeyDown(event.key.keysym.sym, event.key.keysym.mod,
                                             event.key.repeat != 0)) break;
