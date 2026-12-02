@@ -1,5 +1,6 @@
 #include "solar_system/render.h"
 #include "solar_system/pathfinding.h"
+#include "solar_system/combat.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -492,6 +493,107 @@ void DrawLaserProjectiles(SDL_Renderer* renderer,
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD);
     for (const Projectile& projectile : playerProjectiles) drawOne(projectile);
     for (const Projectile& projectile : enemyProjectiles) drawOne(projectile);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
+
+
+
+void DrawGuidedMissiles(SDL_Renderer* renderer,
+                        const std::vector<GuidedMissile>& missiles,
+                        int width, int height) {
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD);
+    for (const GuidedMissile& missile : missiles) {
+        const SDL_Color exhaust = missile.variant == MissileVariant::Kr1E
+            ? SDL_Color{255, 128, 67, 235}
+            : SDL_Color{255, 207, 100, 235};
+        for (std::size_t i = 1; i < missile.trail.size(); ++i) {
+            const Point a = WorldToScreenPoint(missile.trail[i - 1], width, height);
+            const Point b = WorldToScreenPoint(missile.trail[i], width, height);
+            const double fade = static_cast<double>(i) /
+                                static_cast<double>(missile.trail.size());
+            SDL_SetRenderDrawColor(renderer, exhaust.r, exhaust.g, exhaust.b,
+                static_cast<Uint8>(85.0 + fade * 145.0));
+            SDL_RenderDrawLine(renderer, a.x, a.y, b.x, b.y);
+            SDL_RenderDrawLine(renderer, a.x + 1, a.y, b.x + 1, b.y);
+        }
+        const Point head = WorldToScreenPoint(missile.position, width, height);
+        const WorldPoint tailWorld = {
+            missile.position.x - std::cos(missile.heading) * 8.0,
+            missile.position.z - std::sin(missile.heading) * 8.0
+        };
+        const Point tail = WorldToScreenPoint(tailWorld, width, height);
+        SDL_SetRenderDrawColor(renderer, exhaust.r, exhaust.g, exhaust.b, 230);
+        SDL_RenderDrawLine(renderer, tail.x, tail.y, head.x, head.y);
+        DrawFilledCircle(renderer, head.x, head.y,
+            std::max(2, static_cast<int>(2.6 * std::max(0.7, currentZoom))),
+            {255, 246, 220, 250});
+    }
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
+
+void DrawActiveRadarWorld(SDL_Renderer* renderer, int width, int height) {
+    if (!radarActive) return;
+    const double range = std::max(1100.0, enemyAutoLockRange * 5.5);
+    const double halfCone = PI / 3.0;
+    const double startAngle = shipHeading - halfCone;
+    const double endAngle = shipHeading + halfCone;
+    const Point origin = WorldToScreenPoint(shipPosition, width, height);
+    const WorldPoint firstEdge = {
+        shipPosition.x + std::cos(startAngle) * range,
+        shipPosition.z + std::sin(startAngle) * range
+    };
+    const WorldPoint lastEdge = {
+        shipPosition.x + std::cos(endAngle) * range,
+        shipPosition.z + std::sin(endAngle) * range
+    };
+    const Point first = WorldToScreenPoint(firstEdge, width, height);
+    const Point last = WorldToScreenPoint(lastEdge, width, height);
+
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 44, 211, 158, 54);
+    SDL_RenderDrawLine(renderer, origin.x, origin.y, first.x, first.y);
+    SDL_RenderDrawLine(renderer, origin.x, origin.y, last.x, last.y);
+    Point previous = first;
+    for (int i = 1; i <= 54; ++i) {
+        const double angle = startAngle + (endAngle - startAngle) *
+            static_cast<double>(i) / 54.0;
+        const Point next = WorldToScreenPoint({
+            shipPosition.x + std::cos(angle) * range,
+            shipPosition.z + std::sin(angle) * range
+        }, width, height);
+        SDL_SetRenderDrawColor(renderer, 44, 211, 158, 40);
+        SDL_RenderDrawLine(renderer, previous.x, previous.y, next.x, next.y);
+        previous = next;
+    }
+
+    const double sweep = shipHeading + radarSweepAngle;
+    const Point sweepPoint = WorldToScreenPoint({
+        shipPosition.x + std::cos(sweep) * range,
+        shipPosition.z + std::sin(sweep) * range
+    }, width, height);
+    SDL_SetRenderDrawColor(renderer, 81, 255, 190, 190);
+    SDL_RenderDrawLine(renderer, origin.x, origin.y, sweepPoint.x, sweepPoint.y);
+
+    if (radarLockedType != RadarTargetType::None) {
+        const WorldPoint target = RadarLockedTargetPosition();
+        const Point center = WorldToScreenPoint(target, width, height);
+        const int r = 13;
+        const Point diamond[4] = {
+            {center.x, center.y - r}, {center.x + r, center.y},
+            {center.x, center.y + r}, {center.x - r, center.y}
+        };
+        const SDL_Color lockColor = radarLockedType == RadarTargetType::EnemyShip
+            ? SDL_Color{88, 255, 157, 245}
+            : SDL_Color{255, 190, 76, 245};
+        SDL_SetRenderDrawColor(renderer, lockColor.r, lockColor.g, lockColor.b, 220);
+        for (int i = 0; i < 4; ++i)
+            SDL_RenderDrawLine(renderer, diamond[i].x, diamond[i].y,
+                               diamond[(i + 1) % 4].x, diamond[(i + 1) % 4].y);
+        SDL_RenderDrawLine(renderer, center.x - 19, center.y,
+                           center.x - 11, center.y);
+        SDL_RenderDrawLine(renderer, center.x + 11, center.y,
+                           center.x + 19, center.y);
+    }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 }
 
