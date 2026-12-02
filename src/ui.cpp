@@ -1869,7 +1869,9 @@ const char* UpgradeCategoryLabel(int category, bool compact) {
 
 std::string UpgradeShopTierLabel(int index) {
     const int level = UpgradeShopItemLevel(index);
-    return level < 0 ? "SINGLE-USE" : "Lv. " + std::to_string(level) + " / 5";
+    if (level < 0) return "SINGLE-USE";
+    const int maximum = (index == 11 || index == 12) ? 3 : 5;
+    return "Lv. " + std::to_string(level) + " / " + std::to_string(maximum);
 }
 
 std::string UpgradeShopButtonLabel(int index) {
@@ -1879,13 +1881,20 @@ std::string UpgradeShopButtonLabel(int index) {
         if (warpCellTime > 0.0) return "ACTIVE";
         return "USE";
     }
-    return UpgradeShopItemLevel(index) >= 5 ? "MAXED" : "BUY";
+    if (index == 13)
+        return (kr1EAmmo < kr1EMaxAmmo || kr1BAmmo < kr1BMaxAmmo)
+            ? "RESTOCK" : "BAYS FULL";
+    const int maxLevel = (index == 11 || index == 12) ? 3 : 5;
+    return UpgradeShopItemLevel(index) >= maxLevel ? "MAXED" : "BUY";
 }
 
 bool UpgradeShopButtonEnabled(int index) {
     if (index == 9) return shipHealth < shipMaxHealth;
     if (index == 10) return !warpCellPendingActivation && warpCellTime <= 0.0;
-    return UpgradeShopItemLevel(index) >= 0 && UpgradeShopItemLevel(index) < 5;
+    if (index == 13) return kr1EAmmo < kr1EMaxAmmo || kr1BAmmo < kr1BMaxAmmo;
+    const int maxLevel = (index == 11 || index == 12) ? 3 : 5;
+    return UpgradeShopItemLevel(index) >= 0 &&
+           UpgradeShopItemLevel(index) < maxLevel;
 }
 
 void DrawUpgradeShopCard(SDL_Renderer* renderer, TTF_Font* font,
@@ -1918,7 +1927,10 @@ void DrawUpgradeShopCard(SDL_Renderer* renderer, TTF_Font* font,
 
     DrawMenuText(renderer, font, UpgradeShopTierLabel(itemIndex),
                  card.x + card.w - 205, card.y + 7, {255, 222, 160, 255});
-    const std::string cost = UpgradeShopItemLevel(itemIndex) >= 5
+    const bool tierMaxed = (itemIndex == 11 || itemIndex == 12)
+        ? UpgradeShopItemLevel(itemIndex) >= 3
+        : UpgradeShopItemLevel(itemIndex) >= 5;
+    const std::string cost = tierMaxed
         ? "MAX TIER"
         : "COST  " + std::to_string(UpgradeShopItemCost(itemIndex)) + " COINS";
     DrawMenuText(renderer, font, cost, card.x + card.w - 205,
@@ -2144,7 +2156,8 @@ bool HandleUpgradeShopClick(int x, int y, int width, int height) {
         if (!UpgradeShopButtonEnabled(itemIndex)) {
             upgradeShopStatus = itemIndex == 9 ? "Hull integrity is already full"
                 : (itemIndex == 10 ? "Warp Cell is already queued or active"
-                                   : "This module is already at maximum tier");
+                   : (itemIndex == 13 ? "Both missile bays are already fully stocked"
+                                      : "This module is already at maximum tier"));
             return true;
         }
 
