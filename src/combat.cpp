@@ -760,7 +760,7 @@ void LaunchGuidedMissile() {
         missile.variant = MissileVariant::Kr1E;
         missile.targetIndex = radarLockedIndex;
         --kr1EAmmo;
-        if (kr1EReloadTimer <= 0.0) kr1EReloadTimer = 12.0;
+        if (kr1EReloadTimer <= 0.0) kr1EReloadTimer = 8.0;
         routeStatus = "KR-1E launched: radar-guided anti-ship intercept";
     } else if (radarLockedType == RadarTargetType::Moon) {
         if (kr1BAmmo <= 0) {
@@ -770,7 +770,7 @@ void LaunchGuidedMissile() {
         missile.variant = MissileVariant::Kr1B;
         missile.targetIndex = radarLockedIndex;
         --kr1BAmmo;
-        if (kr1BReloadTimer <= 0.0) kr1BReloadTimer = 15.0;
+        if (kr1BReloadTimer <= 0.0) kr1BReloadTimer = 8.0;
         routeStatus = std::string("KR-1B launched: orbital seismic strike on ") +
                       moons[radarLockedIndex].name;
     } else return;
