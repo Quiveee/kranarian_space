@@ -620,12 +620,15 @@ void AwardKr1BSeismicImpact(int moonIndex, const WorldPoint& impact) {
     ++score;
     const int impactCoins = 5 + bountyDiscoveryMagnetUpgradeLevel;
     coins += impactCoins;
-    journalEntries.push_back(
+    journalEntries.insert(journalEntries.begin(),
         "Kr-1B impact: " + moonName + " | Parent: " +
         std::string(planets[moon.parentPlanet].name) + " | Orbit radius: " +
         std::to_string(moon.orbitRadius) + " | Orbital speed: " +
         std::to_string(moon.speed) + " | +1 Score | +" +
         std::to_string(impactCoins) + " coins");
+    while (journalEntries.size() >
+           static_cast<std::size_t>(DISCOVERY_COUNT + 10))
+        journalEntries.pop_back();
     AddMissileDetonation(impact, moon.baseSize + 18.0, true);
     routeStatus = "Kr-1B impact on " + moonName +
                   ": +1 Score & logged in Journal";
