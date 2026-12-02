@@ -385,6 +385,15 @@ struct RadarCandidate {
 WorldPoint MissileTargetPosition(const GuidedMissile& missile,
                                   double& targetRadius) {
     targetRadius = 0.0;
+    if (missile.enemyOwned) {
+        targetRadius = SHIP_HALF_LENGTH + 2.0;
+        const double distance = std::sqrt(
+            (shipPosition.x - missile.position.x) * (shipPosition.x - missile.position.x) +
+            (shipPosition.z - missile.position.z) * (shipPosition.z - missile.position.z));
+        const double eta = std::min(3.0, distance / std::max(1.0, missile.speed));
+        return {shipPosition.x + shipVelocity.x * eta,
+                shipPosition.z + shipVelocity.z * eta};
+    }
     if (missile.variant == MissileVariant::Kr1B) {
         if (missile.targetIndex < 0 || missile.targetIndex >= activeMoonCount)
             return missile.position;
@@ -756,7 +765,12 @@ void UpdateGuidedMissiles(double realDeltaSeconds) {
 
         double targetRadius = 0.0;
         WorldPoint target = MissileTargetPosition(missile, targetRadius);
-        if (missile.variant == MissileVariant::Kr1E) {
+        if (missile.enemyOwned) {
+            if (shipHealth <= 0) {
+                missile.active = false;
+                continue;
+            }
+        } else if (missile.variant == MissileVariant::Kr1E) {
             if (missile.targetIndex < 0 ||
                 missile.targetIndex >= static_cast<int>(enemyShips.size()) ||
                 !enemyShips[static_cast<std::size_t>(missile.targetIndex)].active) {
@@ -869,7 +883,22 @@ void UpdateGuidedMissiles(double realDeltaSeconds) {
                 continue;
             }
 
-            if (missile.variant == MissileVariant::Kr1B) {
+            if (missile.enemyOwned) {
+                const double dx = missile.position.x - shipPosition.x;
+                const double dz = missile.position.z - shipPosition.z;
+                const double hit = SHIP_HALF_LENGTH + 2.5;
+                if (dx * dx + dz * dz <= hit * hit) {
+                    AddMissileDetonation(missile.position, 13.0, false);
+                    const int hullDamage = ApplyShipDamage(1);
+                    routeStatus = advancedSettings.sandboxGodMode
+                        ? "SANDBOX GOD MODE: enemy missile impact ignored"
+                        : (hullDamage == 0
+                            ? "Deflector shield absorbed enemy missile"
+                            : "Enemy guided missile hit the ship");
+                    missile.active = false;
+                    impacted = true;
+                }
+            } else if (missile.variant == MissileVariant::Kr1B) {
                 const WorldPoint moon = MoonWorldPosition(missile.targetIndex);
                 const double dx = missile.position.x - moon.x;
                 const double dz = missile.position.z - moon.z;
