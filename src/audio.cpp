@@ -1,3 +1,4 @@
+#include "settings.h"
 #include "solar_system/audio.h"
 #include "solar_system/mod_manager.h"
 #include "settings.h"
@@ -137,7 +138,9 @@ bool WriteSynthWav(const std::string& path, double duration, double startHz,
 }
 
 std::string ProceduralPath(const std::string& name) {
-    const std::string directory = UserSettingsDirectory();
+    const std::string settingsPath = AdvancedSettingsPath();
+    const std::size_t slash = settingsPath.find_last_of("/\\");
+    const std::string directory = (slash == std::string::npos) ? std::string() : settingsPath.substr(0, slash + 1);
     return directory.empty() ? name : directory + name;
 }
 
