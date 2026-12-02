@@ -216,6 +216,10 @@ void HandleClick(int clickX, int clickY, int renderWidth, int renderHeight) {
     }
 }
 
+namespace {
+void DrawMenuText(SDL_Renderer* renderer, TTF_Font* font, const std::string& text, int centerX, int y, SDL_Color color);
+}
+
 void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
                  TextCache& focusCache, TextCache& controlsCache,
                  TextCache& pauseCache, TextCache& shipControlsCache,
@@ -1336,6 +1340,9 @@ bool HandleUpgradeHudClick(int x, int y, int width, int height) {
     if (InRect(upgradeHudButtonRect, x, y)) { ToggleUpgradeShop(); return true; }
     return false;
 }
+
+SDL_Rect SeedFieldRect(int cx, int y) { return {cx - 210, y, 270, 32}; }
+SDL_Rect SeedRandomRect(int cx, int y) { return {cx + 70, y, 140, 32}; }
 
 void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height) {
     if(screenState==ScreenState::Playing) return;
