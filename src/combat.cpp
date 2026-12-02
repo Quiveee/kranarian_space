@@ -609,17 +609,26 @@ bool MissileSegmentClear(const WorldPoint& from, const WorldPoint& to,
 
 void AwardKr1BSeismicImpact(int moonIndex, const WorldPoint& impact) {
     if (moonIndex < 0 || moonIndex >= activeMoonCount) return;
-    const std::string moonName = moons[moonIndex].name;
+    const Moon& moon = moons[moonIndex];
+    const std::string moonName = moon.name;
     const int rewardIndex = PLANET_COUNT + moonIndex + 1;
     if (rewardIndex >= 0 && rewardIndex < DISCOVERY_COUNT)
         rewardClaimed[rewardIndex] = true;
-    score += 15;
-    coins += 5;
-    journalEntries.push_back("Kr-1B seismic impact: " + moonName +
-                             "  |  +15 score  |  +5 coins");
-    AddMissileDetonation(impact, moons[moonIndex].baseSize + 18.0, true);
-    routeStatus = "Kr-1B seismic impact on " + moonName +
-                  "  |  +15 SCORE  |  +5 COINS";
+
+    // Each successful bombardment earns one score point; the Journal records
+    // the moon's orbital data so the impact doubles as a permanent discovery log.
+    ++score;
+    const int impactCoins = 5 + bountyDiscoveryMagnetUpgradeLevel;
+    coins += impactCoins;
+    journalEntries.push_back(
+        "Kr-1B impact: " + moonName + " | Parent: " +
+        std::string(planets[moon.parentPlanet].name) + " | Orbit radius: " +
+        std::to_string(moon.orbitRadius) + " | Orbital speed: " +
+        std::to_string(moon.speed) + " | +1 Score | +" +
+        std::to_string(impactCoins) + " coins");
+    AddMissileDetonation(impact, moon.baseSize + 18.0, true);
+    routeStatus = "Kr-1B impact on " + moonName +
+                  ": +1 Score & logged in Journal";
     PlaySound(SoundEffect::Discovery);
     SaveGame();
 }
@@ -627,7 +636,7 @@ void AwardKr1BSeismicImpact(int moonIndex, const WorldPoint& impact) {
 void UpdateMissileReload(double realDeltaSeconds) {
     missileLaunchCooldown = std::max(0.0, missileLaunchCooldown - realDeltaSeconds);
     if (kr1EAmmo < kr1EMaxAmmo) {
-        if (kr1EReloadTimer <= 0.0) kr1EReloadTimer = 12.0;
+        if (kr1EReloadTimer <= 0.0) kr1EReloadTimer = 8.0;
         kr1EReloadTimer = std::max(0.0, kr1EReloadTimer - realDeltaSeconds);
         if (kr1EReloadTimer <= 0.0) {
             ++kr1EAmmo;
@@ -636,7 +645,7 @@ void UpdateMissileReload(double realDeltaSeconds) {
     } else kr1EReloadTimer = 0.0;
 
     if (kr1BAmmo < kr1BMaxAmmo) {
-        if (kr1BReloadTimer <= 0.0) kr1BReloadTimer = 15.0;
+        if (kr1BReloadTimer <= 0.0) kr1BReloadTimer = 8.0;
         kr1BReloadTimer = std::max(0.0, kr1BReloadTimer - realDeltaSeconds);
         if (kr1BReloadTimer <= 0.0) {
             ++kr1BAmmo;
@@ -768,6 +777,8 @@ void LaunchGuidedMissile() {
 
     guidedMissiles.push_back(missile);
     missileLaunchCooldown = 0.55;
+    radarMissilePreviewPath.clear();
+    SaveGame();
     PlaySound(SoundEffect::Laser);
 }
 
