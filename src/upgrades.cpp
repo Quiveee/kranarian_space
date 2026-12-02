@@ -30,7 +30,9 @@ const std::vector<UpgradeShopItem> kItems = {
     {"NK", "INSTANT NANITE REPAIR KIT", "Restores 100% hull integrity immediately",
      UpgradeShopCategory::Consumables, 7, true},
     {"WC", "OVERCHARGE WARP CELL", "15s super-speed; boost cooldown is held at zero",
-     UpgradeShopCategory::Consumables, 10, true}
+     UpgradeShopCategory::Consumables, 10, true},
+    {"MB", "MISSILE BAY EXPANSION", "+1 maximum Kr-1E and Kr-1B round; fully resupplies both bays",
+     UpgradeShopCategory::WeaponsDefense, 8, false}
 };
 
 int ClampLevel(int level) {
@@ -54,6 +56,7 @@ int UpgradeShopItemLevel(int index) {
         case 6: return ClampLevel(quantumScannerUpgradeLevel);
         case 7: return ClampLevel(bountyDiscoveryMagnetUpgradeLevel);
         case 8: return ClampLevel(targetLockUpgradeLevel);
+        case 11: return ClampLevel(missileBayUpgradeLevel);
         default: return -1;
     }
 }
@@ -73,6 +76,7 @@ void ApplyUpgradeDerivedStats() {
     weaponUpgradeLevel = ClampLevel(weaponUpgradeLevel);
     laserUpgradeLevel = ClampLevel(laserUpgradeLevel);
     targetLockUpgradeLevel = ClampLevel(targetLockUpgradeLevel);
+    missileBayUpgradeLevel = ClampLevel(missileBayUpgradeLevel);
     vectoredThrusterUpgradeLevel = ClampLevel(vectoredThrusterUpgradeLevel);
     reinforcedHullUpgradeLevel = ClampLevel(reinforcedHullUpgradeLevel);
     deflectorShieldUpgradeLevel = ClampLevel(deflectorShieldUpgradeLevel);
@@ -88,6 +92,10 @@ void ApplyUpgradeDerivedStats() {
     laserProjectileLifetime =
         LASER_PROJECTILE_LIFETIME * (1.0 + 0.20 * laserUpgradeLevel);
     enemyAutoLockRange = 160.0 * (1.0 + 0.20 * targetLockUpgradeLevel);
+    kr1EMaxAmmo = 3 + missileBayUpgradeLevel;
+    kr1BMaxAmmo = 2 + missileBayUpgradeLevel;
+    kr1EAmmo = std::max(0, std::min(kr1EMaxAmmo, kr1EAmmo));
+    kr1BAmmo = std::max(0, std::min(kr1BMaxAmmo, kr1BAmmo));
     scanSpeedMultiplier = 1.0 + 0.25 * quantumScannerUpgradeLevel;
     scanRangeMultiplier = 1.0 + 0.25 * quantumScannerUpgradeLevel;
 
@@ -120,7 +128,7 @@ void ActivatePendingWarpCell() {
     warpCellPendingActivation = false;
     warpCellTime = 15.0;
     shipBoostCooldown = 0.0;
-    slowTimeEnabled = true;
+    // Warp Cell modifies thrust for 15 seconds, not the orbital clock.
 }
 
 int ApplyShipDamage(int damage, bool bypassShield) {
@@ -235,6 +243,15 @@ bool PurchaseUpgradeShopItem(int index, std::string& result) {
         case 10:
             warpCellPendingActivation = true;
             result = "Warp Cell purchased: close the shop to activate for 15 seconds";
+            break;
+        case 11:
+            ++missileBayUpgradeLevel;
+            ApplyUpgradeDerivedStats();
+            kr1EAmmo = kr1EMaxAmmo;
+            kr1BAmmo = kr1BMaxAmmo;
+            kr1EReloadTimer = 0.0;
+            kr1BReloadTimer = 0.0;
+            result = "Missile bay expanded and both missile types fully resupplied";
             break;
         default:
             result = "Purchase unavailable";
