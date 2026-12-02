@@ -520,7 +520,7 @@ bool AcquireRadarTarget(bool cycle) {
     if (candidates.empty()) {
         radarLockedType = RadarTargetType::None;
         radarLockedIndex = -1;
-        routeStatus = "Active radar: no targets in the forward cone";
+        routeStatus.clear();
         return false;
     }
 
@@ -536,7 +536,7 @@ bool AcquireRadarTarget(bool cycle) {
     }
     radarLockedType = candidates[selected].type;
     radarLockedIndex = candidates[selected].index;
-    routeStatus = "Radar lock: " + RadarLockName() + " acquired";
+    routeStatus.clear();
     return true;
 }
 
@@ -662,7 +662,7 @@ void ToggleActiveRadar(bool forceOff) {
         radarActive = false;
         radarLockedType = RadarTargetType::None;
         radarLockedIndex = -1;
-        routeStatus = "Active radar switched off";
+        routeStatus.clear();
         return;
     }
     if (!radarActive) {
