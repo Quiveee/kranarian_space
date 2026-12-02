@@ -5,6 +5,9 @@
 #include "solar_system/world.h"
 #include "solar_system/system_generator.h"
 #include "solar_system/upgrades.h"
+#include "solar_system/navigation.h"
+#include "solar_system/pathfinding.h"
+#include "solar_system/save.h"
 #include <algorithm>
 #include <cmath>
 
