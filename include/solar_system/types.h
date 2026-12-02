@@ -34,7 +34,7 @@ constexpr int JOURNAL_CACHE_COUNT = DISCOVERY_COUNT + 3;
 constexpr double SHIP_HALF_WIDTH = 0.76;
 constexpr double SHIP_HALF_LENGTH = 1.55;
 constexpr double SHIP_ORBIT_SPEED = 5.0;
-constexpr double SHIP_MOVE_SPEED = 1250.0;
+constexpr double SHIP_MOVE_SPEED = 320.0;
 constexpr double LASER_PROJECTILE_SPEED = SHIP_MOVE_SPEED * 2.0;
 constexpr double LASER_PROJECTILE_LIFETIME = 1.0;
 constexpr double SHIP_BOOST_DURATION = 1.35;
@@ -44,9 +44,9 @@ constexpr double ENEMY_DETECTION_RANGE = 280.0;
 constexpr int ENEMY_COUNT = 3;
 constexpr int ENEMY_PLANET_IMPACT_HP = 5;
 constexpr double MOON_SCAN_SECONDS = 5.0;
-constexpr double SHIP_MAX_TURN_RATE = 6.5; // radians per real-time second at 1x handling
-constexpr double SHIP_TURN_ACCELERATION = 120.0; // responsive angular slew for high-rate corrections
-constexpr double SHIP_TURN_DAMPING = 6.5;
+constexpr double SHIP_MAX_TURN_RATE = 2.2; // radians per real-time second at balanced 1x handling
+constexpr double SHIP_TURN_ACCELERATION = 8.0;
+constexpr double SHIP_TURN_DAMPING = 3.2;
 
 struct Point { int x; int y; };
 struct WorldPoint { double x; double z; };
