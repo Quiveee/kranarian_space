@@ -75,10 +75,11 @@ double MaximumTurnRatePerSimulationSecond() {
 }
 
 double CalculateMinimumTurningRadius() {
-    // The movement loop advances world distance and heading using the same
-    // simulation clock, so their ratio is the ship's physical turn radius.
-    return CruiseSpeedPerSimulationSecond() /
-           MaximumTurnRatePerSimulationSecond();
+    // With real-time flight and the higher base turn rate, compact arcs avoid
+    // the oversized Dubins loops that used to overshoot distant orbit entries.
+    const double physicalRadius = CruiseSpeedPerSimulationSecond() /
+                                  MaximumTurnRatePerSimulationSecond();
+    return std::max(1.0, std::min(38.0, physicalRadius));
 }
 
 double NormalizeRouteAngle(double angle) {
@@ -334,6 +335,29 @@ double RouteCircumradius(const WorldPoint& a, const WorldPoint& b,
 
 }
 
+
+bool MissilePathPointHasClearance(double x, double z, int targetMoonIndex) {
+    // Match the ship route's inflated celestial safety corridors, but allow a
+    // Kr-1B to enter the final target moon instead of treating it as a wall.
+    double clearance = std::sqrt(x * x + z * z) -
+        (currentSystem.centralClearance + 6.0);
+    for (int i = 0; i < activePlanetCount; ++i) {
+        const WorldPoint body = PlanetWorldPosition(i);
+        const double dx = x - body.x;
+        const double dz = z - body.z;
+        clearance = std::min(clearance, std::sqrt(dx * dx + dz * dz) -
+            (planets[i].baseSize + 6.0));
+    }
+    for (int i = 0; i < activeMoonCount; ++i) {
+        if (i == targetMoonIndex) continue;
+        const WorldPoint body = MoonWorldPosition(i);
+        const double dx = x - body.x;
+        const double dz = z - body.z;
+        clearance = std::min(clearance, std::sqrt(dx * dx + dz * dz) -
+            (moons[i].baseSize + 6.0));
+    }
+    return clearance > 0.0;
+}
 
 bool ShipTouchesCircle(double centerX, double centerZ, double radius) {
     const double dx = shipPosition.x - centerX;
@@ -673,8 +697,9 @@ void UpdateMoonScan(double realDeltaSeconds) {
 
 void StartNavigationToDestination(int destinationIndex) {
     if (destinationIndex < -1 || destinationIndex >= DESTINATION_COUNT) return;
+    fastForwardOrbits = false;
     if (shipHealth <= 0) {
-        routeStatus = "Ship destroyed. Press R to repair first";
+        routeStatus = "Ship destroyed. Press X to repair first";
         return;
     }
     if (orbitingDestination && routePlanetIndex == destinationIndex) {
@@ -744,7 +769,7 @@ void StartNavigationToDestination(int destinationIndex) {
     }
 
     autopilotEnabled = true;
-    slowTimeEnabled = true;
+    fastForwardOrbits = false;
     isGuidingShip = false;
     routeStatus = std::string("Safe route to ") + DestinationName(destinationIndex) +
                   " plotted - automatic flight engaged";
@@ -936,10 +961,6 @@ void UpdateShipOrbit(double simulationDelta) {
 
 void ActivateShipBoost() {
     if (screenState != ScreenState::Playing || isPaused || shipHealth <= 0) return;
-    if (!slowTimeEnabled) {
-        routeStatus = "Enable slow motion with T before boosting";
-        return;
-    }
     if (shipBoostCooldown > 0.0) {
         routeStatus = "Boost recharging";
         return;
@@ -973,6 +994,7 @@ void RepairShip() {
     shieldRegenDelaySeconds = 0.0;
     shipPosition = initialShipPosition;
     shipTarget = initialShipPosition;
+    shipVelocity = {0.0, 0.0};
     shipHeading = 0.0;
     shipTurnRate = 0.0;
     shipBoostTime = 0.0;
@@ -996,6 +1018,11 @@ void RepairShip() {
     routeEntryOrbitRadius = 82.0;
     isGuidingShip = false;
     lockedEnemyIndex = -1;
+    radarLockedType = RadarTargetType::None;
+    radarLockedIndex = -1;
+    radarActive = false;
+    guidedMissiles.clear();
+    missileLaunchCooldown = 0.0;
     scanningMoonIndex = -1;
     moonScanElapsed = 0.0;
     moonScanComplete = false;
