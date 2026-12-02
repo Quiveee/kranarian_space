@@ -148,20 +148,79 @@ void DrawWorldRoute(SDL_Renderer* renderer, const std::vector<WorldPoint>& route
                     int width, int height) {
     if (route.size() < 2) return;
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    const std::vector<WorldPoint> displayRoute = SmoothPathForDisplay(route, 2);
-    for (size_t i = 1; i < displayRoute.size(); ++i) {
-        const Point a = WorldToScreenPoint(displayRoute[i - 1], width, height);
-        const Point b = WorldToScreenPoint(displayRoute[i], width, height);
-        SDL_SetRenderDrawColor(renderer, 34, 132, 220, 85);
-        SDL_RenderDrawLine(renderer, a.x - 1, a.y - 1, b.x - 1, b.y - 1);
-        SDL_RenderDrawLine(renderer, a.x + 1, a.y + 1, b.x + 1, b.y + 1);
-        SDL_SetRenderDrawColor(renderer, 105, 218, 255, 205);
+
+    // routeWaypoints are already sampled from the collision-checked,
+    // curvature-bounded flight path. Render the exact path the pilot follows.
+    for (std::size_t i = 1; i < route.size(); ++i) {
+        const Point a = WorldToScreenPoint(route[i - 1], width, height);
+        const Point b = WorldToScreenPoint(route[i], width, height);
+        SDL_SetRenderDrawColor(renderer, 32, 132, 228, 48);
+        for (int offset = -2; offset <= 2; ++offset) {
+            SDL_RenderDrawLine(renderer, a.x + offset, a.y - 2,
+                               b.x + offset, b.y - 2);
+            SDL_RenderDrawLine(renderer, a.x + offset, a.y + 2,
+                               b.x + offset, b.y + 2);
+        }
+        SDL_SetRenderDrawColor(renderer, 62, 174, 245, 108);
+        SDL_RenderDrawLine(renderer, a.x - 1, a.y, b.x - 1, b.y);
+        SDL_RenderDrawLine(renderer, a.x + 1, a.y, b.x + 1, b.y);
+        SDL_SetRenderDrawColor(renderer, 147, 232, 255, 218);
         SDL_RenderDrawLine(renderer, a.x, a.y, b.x, b.y);
     }
-    // Waypoint dots make it clear that the ship is following this route.
-    for (size_t i = routeWaypointIndex; i < route.size(); i += 3) {
+
+    const std::size_t markerStart = std::min(routeWaypointIndex, route.size() - 1);
+    for (std::size_t i = markerStart; i < route.size(); i += 8) {
         const Point point = WorldToScreenPoint(route[i], width, height);
-        DrawFilledCircle(renderer, point.x, point.y, 2, {145, 226, 255, 220});
+        DrawFilledCircle(renderer, point.x, point.y, 2, {160, 234, 255, 190});
+    }
+
+    if (routePlanetIndex >= -1 && routePlanetIndex < DESTINATION_COUNT &&
+        routeEntryOrbitRadius > 1.0) {
+        const WorldPoint center = routeOrbitCenter;
+        const double radius = routeEntryOrbitRadius;
+        const double entryAngle = std::atan2(
+            routeApproachDirection.z, routeApproachDirection.x);
+        const int ringSegments = 120;
+        for (int i = 0; i < ringSegments; ++i) {
+            const double angle0 = 2.0 * PI * i / ringSegments;
+            const double angle1 = 2.0 * PI * (i + 1) / ringSegments;
+            const Point p0 = WorldToScreenPoint({
+                center.x + std::cos(angle0) * radius,
+                center.z + std::sin(angle0) * radius}, width, height);
+            const Point p1 = WorldToScreenPoint({
+                center.x + std::cos(angle1) * radius,
+                center.z + std::sin(angle1) * radius}, width, height);
+            SDL_SetRenderDrawColor(renderer, 56, 165, 232, 54);
+            SDL_RenderDrawLine(renderer, p0.x, p0.y, p1.x, p1.y);
+        }
+
+        const WorldPoint entryPoint = {
+            center.x + std::cos(entryAngle) * radius,
+            center.z + std::sin(entryAngle) * radius
+        };
+        const WorldPoint tangent = {
+            -std::sin(entryAngle) * routeOrbitDirection,
+             std::cos(entryAngle) * routeOrbitDirection
+        };
+        const Point tangentStart = WorldToScreenPoint({
+            entryPoint.x - tangent.x * 44.0,
+            entryPoint.z - tangent.z * 44.0}, width, height);
+        const Point tangentEnd = WorldToScreenPoint({
+            entryPoint.x + tangent.x * 44.0,
+            entryPoint.z + tangent.z * 44.0}, width, height);
+        SDL_SetRenderDrawColor(renderer, 88, 210, 255, 75);
+        SDL_RenderDrawLine(renderer, tangentStart.x - 2, tangentStart.y - 2,
+                           tangentEnd.x - 2, tangentEnd.y - 2);
+        SDL_RenderDrawLine(renderer, tangentStart.x + 2, tangentStart.y + 2,
+                           tangentEnd.x + 2, tangentEnd.y + 2);
+        SDL_SetRenderDrawColor(renderer, 158, 238, 255, 210);
+        SDL_RenderDrawLine(renderer, tangentStart.x, tangentStart.y,
+                           tangentEnd.x, tangentEnd.y);
+        const Point entryScreen = WorldToScreenPoint(entryPoint, width, height);
+        DrawCircleOutline(renderer, entryScreen.x, entryScreen.y, 7,
+                          {158, 238, 255, 220}, 32);
+        DrawFilledCircle(renderer, entryScreen.x, entryScreen.y, 3,
+                         {198, 247, 255, 235});
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 }
