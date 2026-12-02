@@ -55,6 +55,7 @@ void ResetWorldForFreshSession() {
     playerProjectiles.clear();
     enemyProjectiles.clear();
     guidedMissiles.clear();
+    radarMissilePreviewPath.clear();
     radarActive = false;
     radarLockedType = RadarTargetType::None;
     radarLockedIndex = -1;
@@ -83,7 +84,7 @@ bool LoadDisplaySettings() {
 bool SaveGame() {
     std::ofstream out(SavePath().c_str(), std::ios::out | std::ios::trunc);
     if (!out) return false;
-    out << "SOLAR_SYSTEM_SAVE 4\n" << score << '\n' << coins << '\n';
+    out << "SOLAR_SYSTEM_SAVE 5\n" << score << '\n' << coins << '\n';
     out << engineUpgradeLevel << ' ' << weaponUpgradeLevel << ' '
         << laserUpgradeLevel << ' ' << targetLockUpgradeLevel << '\n';
     out << vectoredThrusterUpgradeLevel << ' ' << reinforcedHullUpgradeLevel << ' '
@@ -91,7 +92,8 @@ bool SaveGame() {
         << bountyDiscoveryMagnetUpgradeLevel << '\n';
     out << shipHealth << ' ' << shipShield << ' ' << shieldRegenDelaySeconds << ' '
         << warpCellTime << ' ' << (warpCellPendingActivation ? 1 : 0) << '\n';
-    out << missileBayUpgradeLevel << ' ' << kr1EAmmo << ' ' << kr1BAmmo << ' '
+    out << kr1ERackUpgradeLevel << ' ' << kr1BBombBayUpgradeLevel << ' '
+        << kr1EAmmo << ' ' << kr1BAmmo << ' '
         << kr1EReloadTimer << ' ' << kr1BReloadTimer << '\n';
     for (int i = 0; i < DISCOVERY_COUNT; ++i) out << (rewardClaimed[i] ? '1' : '0');
     out << '\n' << journalEntries.size() << '\n';
@@ -112,13 +114,14 @@ bool LoadGame() {
     int loadedScore = 0;
     int loadedCoins = 0;
     if (!(in >> magic >> version) || magic != "SOLAR_SYSTEM_SAVE" ||
-        version < 1 || version > 4) return false;
+        version < 1 || version > 5) return false;
     if (!(in >> loadedScore >> loadedCoins)) return false;
     int loadedEngine = 0, loadedWeapon = 0, loadedLaser = 0, loadedScanner = 0;
     int loadedVectored = 0, loadedHullUpgrade = 0, loadedShieldUpgrade = 0;
     int loadedQuantumScanner = 0, loadedBountyMagnet = 0;
     int loadedHull = 3, loadedPendingWarp = 0;
-    int loadedMissileBay = 0, loadedEAmmo = 3, loadedBAmmo = 2;
+    int loadedLegacyMissileBay = 0, loadedERack = 0, loadedBBay = 0;
+    int loadedEAmmo = 1, loadedBAmmo = 1;
     double loadedShield = 0.0, loadedShieldDelay = 0.0, loadedWarpTime = 0.0;
     double loadedEReload = 0.0, loadedBReload = 0.0;
     if (version >= 2 &&
@@ -128,8 +131,11 @@ bool LoadGame() {
                >> loadedQuantumScanner >> loadedBountyMagnet) ||
          !(in >> loadedHull >> loadedShield >> loadedShieldDelay
                >> loadedWarpTime >> loadedPendingWarp))) return false;
-    if (version >= 4 &&
-        !(in >> loadedMissileBay >> loadedEAmmo >> loadedBAmmo
+    if (version == 4 &&
+        !(in >> loadedLegacyMissileBay >> loadedEAmmo >> loadedBAmmo
+             >> loadedEReload >> loadedBReload)) return false;
+    if (version >= 5 &&
+        !(in >> loadedERack >> loadedBBay >> loadedEAmmo >> loadedBAmmo
              >> loadedEReload >> loadedBReload)) return false;
     std::string flags;
     if (!(in >> flags) || flags.size() != DISCOVERY_COUNT) return false;
@@ -153,13 +159,17 @@ bool LoadGame() {
     deflectorShieldUpgradeLevel = std::max(0, std::min(5, loadedShieldUpgrade));
     quantumScannerUpgradeLevel = std::max(0, std::min(5, loadedQuantumScanner));
     bountyDiscoveryMagnetUpgradeLevel = std::max(0, std::min(5, loadedBountyMagnet));
-    missileBayUpgradeLevel = std::max(0, std::min(5, loadedMissileBay));
+    kr1ERackUpgradeLevel = version >= 5
+        ? std::max(0, std::min(3, loadedERack))
+        : (version == 4 ? std::max(0, std::min(3, loadedLegacyMissileBay)) : 0);
+    kr1BBombBayUpgradeLevel = version >= 5
+        ? std::max(0, std::min(3, loadedBBay))
+        : (version == 4 ? std::max(0, std::min(3, loadedLegacyMissileBay)) : 0);
     ApplyUpgradeDerivedStats();
-    // Version 4 stores missile-bay data after the v3 hull/shield record.
     kr1EAmmo = version >= 4 ? std::max(0, std::min(kr1EMaxAmmo, loadedEAmmo)) : kr1EMaxAmmo;
     kr1BAmmo = version >= 4 ? std::max(0, std::min(kr1BMaxAmmo, loadedBAmmo)) : kr1BMaxAmmo;
-    kr1EReloadTimer = version >= 4 ? std::max(0.0, std::min(12.0, loadedEReload)) : 0.0;
-    kr1BReloadTimer = version >= 4 ? std::max(0.0, std::min(15.0, loadedBReload)) : 0.0;
+    kr1EReloadTimer = version >= 4 ? std::max(0.0, std::min(8.0, loadedEReload)) : 0.0;
+    kr1BReloadTimer = version >= 4 ? std::max(0.0, std::min(8.0, loadedBReload)) : 0.0;
     for (int i = 0; i < DISCOVERY_COUNT; ++i) rewardClaimed[i] = flags[static_cast<std::size_t>(i)] == '1';
     journalEntries.swap(loadedJournal);
     hasSavedGame = true;
@@ -182,7 +192,8 @@ void StartNewGame() {
     vectoredThrusterUpgradeLevel = reinforcedHullUpgradeLevel =
         deflectorShieldUpgradeLevel = quantumScannerUpgradeLevel =
         bountyDiscoveryMagnetUpgradeLevel = 0;
-    missileBayUpgradeLevel = 0;
+    kr1ERackUpgradeLevel = 0;
+    kr1BBombBayUpgradeLevel = 0;
     shipHealth = 3;
     shipShield = 0.0;
     shieldRegenDelaySeconds = 0.0;
