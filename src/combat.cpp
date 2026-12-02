@@ -123,11 +123,7 @@ void UpdateEnemyAim(double realDeltaSeconds) {
 void FirePlayerWeapon() {
     if (isPaused || screenState != ScreenState::Playing) return;
     if (shipHealth <= 0) {
-        routeStatus = "Ship destroyed - press R to repair";
-        return;
-    }
-    if (!slowTimeEnabled) {
-        routeStatus = "Enable slow motion with T before firing";
+        routeStatus = "Ship destroyed - press X to repair";
         return;
     }
     if (weaponCooldown > 0.0) return;
@@ -279,7 +275,7 @@ void UpdateEnemyShips(double realDeltaSeconds, double simulationDelta) {
                 else
                     routeStatus = shipHealth > 0
                         ? "Enemy rammed your ship! Hull integrity reduced"
-                        : "Enemy impact destroyed the ship - press R";
+                        : "Enemy impact destroyed the ship - press X";
                 enemy.shipContactCooldown = 2.0;
                 enemy.hasDetectedPlayer = false;
                 enemy.heading = std::atan2(-dz, -dx);
@@ -348,7 +344,7 @@ void UpdateProjectiles(double realDeltaSeconds, double simulationDelta) {
             else
                 routeStatus = shipHealth > 0
                     ? "Enemy laser hit! Hull integrity reduced"
-                    : "Enemy laser destroyed the ship - press R";
+                    : "Enemy laser destroyed the ship - press X";
             SpawnCollisionBurst(shipPosition.x, shipPosition.z);
             if (shipHealth <= 0) {
                 autopilotEnabled = false;
