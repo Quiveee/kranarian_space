@@ -25,6 +25,7 @@
 namespace solar {
 
 constexpr double PI = 3.14159265358979323846;
+constexpr double ORBIT_BASE_TIME_SCALE = 0.06;
 constexpr int PLANET_COUNT = 8;
 constexpr int MOON_COUNT = 9;
 constexpr int DESTINATION_COUNT = PLANET_COUNT + MOON_COUNT;
