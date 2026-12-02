@@ -137,17 +137,13 @@ void PredictRouteDestination(int destinationIndex, double timeAhead,
 }
 
 double OrbitTravelDirection(int destinationIndex) {
-    double direction = 1.0;
-    if (IsMoonDestination(destinationIndex)) {
-        const int moonIndex = MoonIndexFromDestination(destinationIndex);
-        if (moonIndex >= 0 && moonIndex < activeMoonCount)
-            direction = moons[moonIndex].speed < 0.0 ? -1.0 : 1.0;
-    } else if (destinationIndex >= 0 && destinationIndex < activePlanetCount) {
-        direction = planets[destinationIndex].speed < 0.0 ? -1.0 : 1.0;
-    } else if (destinationIndex == -1 && currentSystem.binary) {
-        direction = currentSystem.binarySpeed < 0.0 ? -1.0 : 1.0;
-    }
-    return direction;
+    // Entry tangent and the ship's local orbit use the selected planet's
+    // orbital direction. A moon destination orbits its parent planet.
+    const int orbitingPlanet = IsMoonDestination(destinationIndex)
+        ? DestinationParentPlanet(destinationIndex) : destinationIndex;
+    if (orbitingPlanet >= 0 && orbitingPlanet < activePlanetCount)
+        return planets[orbitingPlanet].speed < 0.0 ? -1.0 : 1.0;
+    return 1.0;
 }
 
 bool BuildInitialHeadingTangent(const std::vector<WorldPoint>& path,
@@ -918,7 +914,8 @@ void UpdateShipOrbit(double simulationDelta) {
         routePlanetIndex >= DESTINATION_COUNT) return;
 
     const WorldPoint oldPosition = shipPosition;
-    shipOrbitAngle = std::fmod(shipOrbitAngle + SHIP_ORBIT_SPEED * simulationDelta, 2.0 * PI);
+    shipOrbitAngle = std::fmod(shipOrbitAngle +
+        SHIP_ORBIT_SPEED * routeOrbitDirection * simulationDelta, 2.0 * PI);
     const WorldPoint center = DestinationOrbitCenter(routePlanetIndex);
     shipPosition = {
         center.x + std::cos(shipOrbitAngle) * shipOrbitRadius,
