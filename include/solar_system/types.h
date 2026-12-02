@@ -148,6 +148,7 @@ struct GuidedMissile {
     MissileVariant variant = MissileVariant::Kr1E;
     std::size_t routeIndex = 0;
     bool active = true;
+    bool enemyOwned = false;
     std::vector<WorldPoint> route;
     std::vector<WorldPoint> trail;
 };
