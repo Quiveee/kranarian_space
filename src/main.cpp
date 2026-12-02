@@ -103,6 +103,9 @@ int main(int, char**) {
     bool cameraRelativeMode = false;
     bool steeringWindowGrab = false;
     bool windowHasFocus = true;
+    bool windowMouseGrabbed = false;
+    int cursorX = 500;
+    int cursorY = 400;
     bool appliedFullscreen = fullscreenEnabled;
 
     while (running) {
@@ -273,7 +276,7 @@ int main(int, char**) {
                             didDrag = false;
                             mouseDownPos = mouse;
                             lastMousePos = mouseDownPos;
-                            cameraRelativeMode = SDL_SetRelativeMouseMode(SDL_TRUE) == 0;
+                            cameraRelativeMode = false;
                             SDL_CaptureMouse(SDL_TRUE);
                         }
                     } else if (event.button.button == SDL_BUTTON_RIGHT &&
@@ -426,6 +429,9 @@ int main(int, char**) {
                             steeringWindowGrab = false;
                         }
                         SDL_CaptureMouse(SDL_FALSE);
+                        SDL_SetWindowMouseGrab(window, SDL_FALSE);
+                        SDL_SetWindowGrab(window, SDL_FALSE);
+                        windowMouseGrabbed = false;
                     }
                     if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED)
                         windowHasFocus = true;
@@ -446,15 +452,29 @@ int main(int, char**) {
             }
         }
 
-        const bool hasModalOverlay = showHelp || showJournal ||
-            IsSystemOverlayOpen() || IsUpgradeShopOpen();
-        const bool shouldLockFlightMouse = windowHasFocus &&
-            screenState == ScreenState::Playing && !isPaused && !hasModalOverlay;
-        if (shouldLockFlightMouse != cameraRelativeMode) {
-            if (SDL_SetRelativeMouseMode(shouldLockFlightMouse ? SDL_TRUE : SDL_FALSE) == 0)
-                cameraRelativeMode = shouldLockFlightMouse;
+        // Keep normal absolute coordinates and confine the pointer to the
+        // window in every gameplay state, including open HUD/modal overlays.
+        const bool activeGameplay = windowHasFocus && screenState == ScreenState::Playing;
+        if (activeGameplay != windowMouseGrabbed) {
+            SDL_SetWindowMouseGrab(window, activeGameplay ? SDL_TRUE : SDL_FALSE);
+            SDL_SetWindowGrab(window, activeGameplay ? SDL_TRUE : SDL_FALSE);
+            windowMouseGrabbed = activeGameplay;
         }
-        SDL_ShowCursor(cameraRelativeMode ? SDL_DISABLE : SDL_ENABLE);
+        if (cameraRelativeMode) {
+            SDL_SetRelativeMouseMode(SDL_FALSE);
+            cameraRelativeMode = false;
+        }
+        SDL_ShowCursor(activeGameplay ? SDL_DISABLE : SDL_ENABLE);
+        if (activeGameplay) {
+            int mouseWindowX=0, mouseWindowY=0;
+            SDL_GetMouseState(&mouseWindowX,&mouseWindowY);
+            ConvertWindowToRenderCoordinates(window,renderer,
+                mouseWindowX,mouseWindowY,cursorX,cursorY);
+            int cursorWidth=1,cursorHeight=1;
+            SDL_GetRendererOutputSize(renderer,&cursorWidth,&cursorHeight);
+            cursorX=std::max(0,std::min(cursorWidth-1,cursorX));
+            cursorY=std::max(0,std::min(cursorHeight-1,cursorY));
+        }
 
         const Uint64 currentCounter = SDL_GetPerformanceCounter();
         double deltaSeconds = static_cast<double>(currentCounter - previousCounter) / frequency;
@@ -656,11 +676,15 @@ int main(int, char**) {
             DrawGameMenu(renderer, font, width, height);
             DrawSystemOverlay(renderer, font, width, height);
             DrawUpgradeShop(renderer, font, width, height);
+            if (screenState == ScreenState::Playing && windowHasFocus)
+                DrawInGameCursor(renderer, cursorX, cursorY);
             SDL_RenderPresent(renderer);
         }
     }
 
     SDL_SetRelativeMouseMode(SDL_FALSE);
+    SDL_SetWindowMouseGrab(window, SDL_FALSE);
+    SDL_SetWindowGrab(window, SDL_FALSE);
     SDL_ShowCursor(SDL_ENABLE);
     if (steeringWindowGrab) SDL_SetWindowGrab(window, SDL_FALSE);
     SDL_CaptureMouse(SDL_FALSE);

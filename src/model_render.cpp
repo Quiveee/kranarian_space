@@ -88,8 +88,11 @@ void DrawObjModel(SDL_Renderer* renderer, const ObjModel& model, SDL_Texture* te
         std::cos(cameraYaw) * std::cos(cameraPitch)
     });
     const WorldPoint3 lightDirection = Normalize3({lightX, lightY, lightZ});
-    std::vector<SDL_Vertex> visible;
-    visible.reserve(model.triangleVertices.size());
+    struct DepthTriangle { double depth; SDL_Vertex vertices[3]; };
+    std::vector<DepthTriangle> depthTriangles;
+    depthTriangles.reserve(model.triangleVertices.size() / 3);
+    const bool sphereSurface = !shipCoordinateSpace &&
+        model.sourcePath.find("sphere") != std::string::npos;
 
     for (std::size_t i = 0; i + 2 < model.triangleVertices.size(); i += 3) {
         const ModelVertex& m0 = model.triangleVertices[i];
@@ -121,30 +124,60 @@ void DrawObjModel(SDL_Renderer* renderer, const ObjModel& model, SDL_Texture* te
             const WorldPoint3 normal = Normalize3(TransformNormal(src[vertex]->normal,
                 rotationY, heading, shipCoordinateSpace));
             double shade = 1.0;
+            double rim = 0.0;
             if (!emissive) {
                 const double diffuse = std::max(0.0, Dot3(normal, lightDirection));
-                shade = 0.22 + 0.82 * diffuse;
+                shade = 0.14 + 0.92 * diffuse;
+                if (sphereSurface) {
+                    const double facing = std::max(0.0,
+                        std::min(1.0, std::abs(Dot3(normal, viewDirection))));
+                    rim = std::pow(1.0 - facing, 3.0);
+                }
             }
-            const Uint8 tint = static_cast<Uint8>(std::max(0.0, std::min(255.0, 255.0 * shade)));
+            const Uint8 baseTint = static_cast<Uint8>(
+                std::max(0.0, std::min(255.0, 255.0 * shade)));
+            const Uint8 rimTint = static_cast<Uint8>(std::max(0.0,
+                std::min(255.0, 115.0 * rim)));
             triangle[vertex].position.x = static_cast<float>(projected.x);
             triangle[vertex].position.y = static_cast<float>(projected.y);
-            triangle[vertex].color = {tint, tint, tint, 255};
-            double surfaceU = src[vertex]->u;
-            if (!shipCoordinateSpace && model.sourcePath.find("sphere") != std::string::npos) {
-                surfaceU += rotationY / (2.0 * PI);
-                surfaceU -= std::floor(surfaceU);
-            }
-            triangle[vertex].tex_coord.x = static_cast<float>(surfaceU);
+            triangle[vertex].color = {
+                static_cast<Uint8>(std::min(255, static_cast<int>(baseTint) + rimTint / 3)),
+                static_cast<Uint8>(std::min(255, static_cast<int>(baseTint) + rimTint)),
+                static_cast<Uint8>(std::min(255, static_cast<int>(baseTint) + rimTint)),
+                255
+            };
+            // Geometry rotates in world space; UVs remain fixed to the surface.
+            triangle[vertex].tex_coord.x = src[vertex]->u;
             triangle[vertex].tex_coord.y = src[vertex]->v;
         }
         if (!std::isfinite(triangle[0].position.x) ||
             !TriangleOnScreen(triangle[0], triangle[1], triangle[2], width, height)) continue;
-        visible.push_back(triangle[0]);
-        visible.push_back(triangle[1]);
-        visible.push_back(triangle[2]);
+        const ProjectedPoint d0 = ProjectWorld3DPrecise(
+            world[0], cameraYaw, cameraPitch, width / 2, height / 2, currentZoom);
+        const ProjectedPoint d1 = ProjectWorld3DPrecise(
+            world[1], cameraYaw, cameraPitch, width / 2, height / 2, currentZoom);
+        const ProjectedPoint d2 = ProjectWorld3DPrecise(
+            world[2], cameraYaw, cameraPitch, width / 2, height / 2, currentZoom);
+        DepthTriangle item;
+        item.depth = (d0.depth + d1.depth + d2.depth) / 3.0;
+        item.vertices[0] = triangle[0];
+        item.vertices[1] = triangle[1];
+        item.vertices[2] = triangle[2];
+        depthTriangles.push_back(item);
     }
 
-    if (!visible.empty()) {
+    if (!depthTriangles.empty()) {
+        std::sort(depthTriangles.begin(), depthTriangles.end(),
+            [](const DepthTriangle& a, const DepthTriangle& b) {
+                return a.depth < b.depth;
+            });
+        std::vector<SDL_Vertex> visible;
+        visible.reserve(depthTriangles.size() * 3);
+        for (const DepthTriangle& item : depthTriangles) {
+            visible.push_back(item.vertices[0]);
+            visible.push_back(item.vertices[1]);
+            visible.push_back(item.vertices[2]);
+        }
         SDL_RenderGeometry(renderer, texture, visible.data(),
                            static_cast<int>(visible.size()), nullptr, 0);
     }

@@ -20,11 +20,11 @@ std::string DestinationName(int destinationIndex) {
 }
 
 double PerspectiveFactor(double depth) {
-    // The old unbounded linear scale could collapse distant geometry to a
-    // near-zero point (or make it balloon) when the camera crossed certain
-    // angles. A gently bounded depth cue keeps the whole system stable.
-    const double p = 1.0 + depth / 2600.0;
-    return std::max(0.82, std::min(1.18, p));
+    // Pinhole camera: zoom changes camera distance, not object shape.
+    const double safeZoom = std::max(0.05, std::min(8.0, currentZoom));
+    const double denominator = 1.0 - depth * safeZoom / 1600.0;
+    if (denominator <= 0.08) return 0.0;
+    return 1.0 / denominator;
 }
 
 ProjectedPoint ProjectWorld3DPrecise(const WorldPoint3& world,
@@ -33,15 +33,27 @@ ProjectedPoint ProjectWorld3DPrecise(const WorldPoint3& world,
     const double x = world.x - focusOffsetX;
     const double y = world.y - focusOffsetY;
     const double z = world.z - focusOffsetZ;
-    const double x1 = x * std::cos(yaw) - z * std::sin(yaw);
-    const double z1 = x * std::sin(yaw) + z * std::cos(yaw);
-    const double y2 = y * std::cos(pitch) - z1 * std::sin(pitch);
-    const double z2 = y * std::sin(pitch) + z1 * std::cos(pitch);
-    const double perspective = PerspectiveFactor(z2);
+
+    // View matrix: translate to the camera focus and rotate into camera space.
+    const double cosYaw = std::cos(yaw), sinYaw = std::sin(yaw);
+    const double cosPitch = std::cos(pitch), sinPitch = std::sin(pitch);
+    const double cameraX = x * cosYaw - z * sinYaw;
+    const double yawDepth = x * sinYaw + z * cosYaw;
+    const double cameraY = y * cosPitch - yawDepth * sinPitch;
+    const double cameraDepth = y * sinPitch + yawDepth * cosPitch;
+
     ProjectedPoint result;
-    result.x = centerX + x1 * scale * perspective;
-    result.y = centerY + y2 * scale * perspective;
-    result.depth = z2;
+    result.depth = cameraDepth;
+    const double safeScale = std::max(0.05, std::min(8.0, scale));
+    const double denominator = 1.0 - cameraDepth * safeScale / 1600.0;
+    if (denominator <= 0.08) {
+        result.x = std::numeric_limits<double>::quiet_NaN();
+        result.y = std::numeric_limits<double>::quiet_NaN();
+        return result;
+    }
+    const double perspective = 1.0 / denominator;
+    result.x = centerX + cameraX * scale * perspective;
+    result.y = centerY + cameraY * scale * perspective;
     return result;
 }
 

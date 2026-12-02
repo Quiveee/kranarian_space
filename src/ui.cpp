@@ -861,6 +861,7 @@ struct GalaxyDustParticle {
     double x, y, z;
     float size;
     SDL_Color color;
+    bool dustLane;
 };
 struct GalaxyBackdrop {
     double x, y, z;
@@ -873,6 +874,7 @@ struct GalaxyDrawParticle {
     double depth;
     int x, y, size;
     SDL_Color color;
+    bool dustLane;
 };
 std::vector<GalaxyNodePreview> galaxySectorNodes;
 std::vector<GalaxyDustParticle> galaxyDustParticles;
@@ -1022,7 +1024,7 @@ void EnsureGalaxyEnvironment() {
     if(galaxyEnvironmentReady) return;
     galaxyDustParticles.clear();
     galaxyBackdropObjects.clear();
-    galaxyDustParticles.reserve(2400);
+    galaxyDustParticles.reserve(7600);
     std::uint32_t state=0xB71A5EEDu;
     const auto next=[&state]() -> std::uint32_t {
         state=state*1664525u+1013904223u;
@@ -1036,8 +1038,8 @@ void EnsureGalaxyEnvironment() {
     // Dense logarithmic-arm dust and nebula flecks: generated once, projected
     // and depth-sorted each frame using a reusable render buffer.
     for(int arm=0;arm<4;++arm) {
-        for(int i=0;i<430;++i) {
-            const double t=(i+random01())/430.0;
+        for(int i=0;i<900;++i) {
+            const double t=(i+random01())/900.0;
             const double radial=0.055+0.96*t;
             const double angle=arm*(PI*0.5)+std::log(radial/0.055)*0.72+
                                (random01()-0.5)*(0.13+radial*0.08);
@@ -1047,7 +1049,7 @@ void EnsureGalaxyEnvironment() {
             p.x=std::cos(angle)*r;
             p.z=std::sin(angle)*r;
             p.y=(random01()-0.5)*(random01()<0.15?0.15:0.065);
-            p.size=static_cast<float>(random01()<0.12?2.0:1.0);
+            p.size=static_cast<float>(random01()<0.045?2.0:1.0);
             SDL_Color c=armPalette[arm];
             const int variation=static_cast<int>(random01()*55.0);
             c.r=static_cast<Uint8>(std::min(255,static_cast<int>(c.r)+variation));
@@ -1055,8 +1057,46 @@ void EnsureGalaxyEnvironment() {
             c.b=static_cast<Uint8>(std::min(255,static_cast<int>(c.b)+variation));
             c.a=static_cast<Uint8>(65+random01()*125.0);
             p.color=c;
+            p.dustLane=false;
             galaxyDustParticles.push_back(p);
         }
+    }
+    // Dark brown-ochre dust lanes sit just behind the logarithmic arms.
+    for(int arm=0;arm<4;++arm) {
+        for(int i=0;i<360;++i) {
+            const double t=(i+random01())/360.0;
+            const double radial=0.12+0.82*t;
+            const double angle=arm*(PI*0.5)+std::log(radial/0.055)*0.72-0.055+
+                               (random01()-0.5)*(0.035+radial*0.018);
+            const double radius=radial+(random01()-0.5)*(0.018+radial*0.012);
+            GalaxyDustParticle p;
+            p.x=std::cos(angle)*radius;
+            p.z=std::sin(angle)*radius;
+            p.y=(random01()-0.5)*0.035;
+            p.size=static_cast<float>(random01()<0.10?2.0:1.0);
+            p.color={static_cast<Uint8>(58+random01()*43.0),
+                     static_cast<Uint8>(42+random01()*34.0),
+                     static_cast<Uint8>(34+random01()*26.0),
+                     static_cast<Uint8>(55+random01()*70.0)};
+            p.dustLane=true;
+            galaxyDustParticles.push_back(p);
+        }
+    }
+    // Flattened golden-white galactic bulge and dense central star cluster.
+    for(int i=0;i<1100;++i) {
+        const double angle=random01()*2.0*PI;
+        const double radius=std::sqrt(random01())*0.20;
+        GalaxyDustParticle p;
+        p.x=std::cos(angle)*radius;
+        p.z=std::sin(angle)*radius;
+        p.y=(random01()-0.5)*0.055;
+        p.size=static_cast<float>(random01()<0.18?2.0:1.0);
+        p.color={static_cast<Uint8>(205+random01()*50.0),
+                 static_cast<Uint8>(174+random01()*64.0),
+                 static_cast<Uint8>(125+random01()*85.0),
+                 static_cast<Uint8>(65+random01()*140.0)};
+        p.dustLane=false;
+        galaxyDustParticles.push_back(p);
     }
     // A sparse, tilted halo makes the spiral sit inside a larger star field.
     for(int i=0;i<520;++i) {
@@ -1073,6 +1113,7 @@ void EnsureGalaxyEnvironment() {
                  static_cast<Uint8>(125+random01()*55.0),
                  static_cast<Uint8>(170+random01()*65.0),
                  static_cast<Uint8>(35+random01()*80.0)};
+        p.dustLane=false;
         galaxyDustParticles.push_back(p);
     }
     // Remote galaxies are fixed on a faint celestial shell and are never clickable.
@@ -1106,7 +1147,7 @@ int FindHoveredGalaxyNode(int x,int y,int width,int height) {
         const GalaxyNodePreview& node=galaxySectorNodes[i];
         const ProjectedPoint p=GalaxyProjectPoint(node.x,node.y,node.z,width,height,1.0,1.0,false);
         const double dx=x-p.x,dy=y-p.y;
-        const double size=std::max(9.0,node.radius*galaxyCameraZoom*1.5);
+        const double size=9.0;
         const double distance=dx*dx+dy*dy;
         if(distance<=size*size&&distance<bestDistance) {
             bestDistance=distance;
@@ -1188,6 +1229,7 @@ void BeginGalaxyWarp(std::uint64_t seed,int nodeIndex) {
     galaxyCancelTransition=false;
     galaxyTransition=GalaxyTransitionState::Leaving;
     galaxyTransitionElapsed=0.0;
+    galaxyCameraZoomTarget=2.35;
     SetSeedFieldFocus(false);
 }
 void BeginGalaxyCloseTransition() {
@@ -1197,6 +1239,7 @@ void BeginGalaxyCloseTransition() {
     galaxyCancelTransition=true;
     galaxyTransition=GalaxyTransitionState::Leaving;
     galaxyTransitionElapsed=0.0;
+    galaxyCameraZoomTarget=2.35;
     SetSeedFieldFocus(false);
 }
 void SubmitOverlaySeed() {
@@ -1236,7 +1279,8 @@ void ToggleSystemOverlay() {
     EnsureGalaxyEnvironment();
     seedText=std::to_string(currentSystem.seed);
     seedStatus.clear();
-    galaxyCameraZoomTarget=galaxyCameraZoom=1.0;
+    galaxyCameraZoom=0.72;
+    galaxyCameraZoomTarget=1.0;
     galaxyYawVelocity=galaxyPitchVelocity=0.0;
     seedOverlayOpen=true;
     galaxyTransition=GalaxyTransitionState::Entering;
@@ -1352,59 +1396,51 @@ void HandleGalaxyWheel(int wheelY) {
 
 void DrawGalaxyBackdrop(SDL_Renderer* renderer,const GalaxyBackdrop& galaxy,
                         int width,int height,double scale,double progress,bool leaving) {
-    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_ADD);
     const ProjectedPoint center=GalaxyProjectPoint(galaxy.x,galaxy.y,galaxy.z,
         width,height,scale,progress,leaving);
-    const int halo=std::max(3,static_cast<int>(galaxy.radius*GalaxyMapRadius(width,height)*1.9*scale));
+    const double projectedScale=GalaxyMapRadius(width,height)*scale*
+        galaxyCameraZoom*0.42;
+    const int halo=std::max(2,static_cast<int>(galaxy.radius*projectedScale*2.4));
     SDL_Color haze=galaxy.color;
-    haze.a=static_cast<Uint8>(galaxy.color.a*0.30);
-    DrawGalaxyFilledCircle(renderer,static_cast<int>(center.x),static_cast<int>(center.y),halo,haze);
-    SDL_SetRenderDrawColor(renderer,galaxy.color.r,galaxy.color.g,galaxy.color.b,galaxy.color.a);
-    Point previous={0,0};
-    for(int i=0;i<=40;++i) {
-        const double a=2.0*PI*i/40.0+galaxy.rotation;
-        const double lx=std::cos(a)*galaxy.radius;
-        const double ly=std::sin(a)*galaxy.radius*galaxy.flatten;
-        const ProjectedPoint p=GalaxyProjectPoint(galaxy.x+lx,galaxy.y+ly,galaxy.z,
-            width,height,scale,progress,leaving);
-        Point point={static_cast<int>(std::lround(p.x)),static_cast<int>(std::lround(p.y))};
-        if(i>0) SDL_RenderDrawLine(renderer,previous.x,previous.y,point.x,point.y);
-        previous=point;
+    haze.a=static_cast<Uint8>(galaxy.color.a*0.22);
+    DrawGalaxyFilledCircle(renderer,static_cast<int>(center.x),static_cast<int>(center.y),
+        std::max(2,halo*2),haze);
+    haze.a=static_cast<Uint8>(galaxy.color.a*0.14);
+    DrawGalaxyFilledCircle(renderer,static_cast<int>(center.x),static_cast<int>(center.y),
+        std::max(1,halo),haze);
+    for(int i=0;i<18;++i) {
+        const double angle=galaxy.rotation+i*2.399963229728653;
+        const double radius=galaxy.radius*(0.22+0.72*((i*7)%17)/16.0);
+        const ProjectedPoint puff=GalaxyProjectPoint(
+            galaxy.x+std::cos(angle)*radius,
+            galaxy.y+std::sin(angle)*radius*galaxy.flatten,
+            galaxy.z,width,height,scale,progress,leaving);
+        SDL_Color cloud=galaxy.color;
+        cloud.a=static_cast<Uint8>(galaxy.color.a*(0.10+0.16*((i*11)%13)/12.0));
+        DrawGalaxyFilledCircle(renderer,static_cast<int>(puff.x),static_cast<int>(puff.y),
+            std::max(1,halo/5),cloud);
     }
     SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_NONE);
 }
 void DrawGalaxyCore(SDL_Renderer* renderer,int width,int height,double scale,
                     double progress,bool leaving,Uint8 alpha) {
-    const double rings[5]={0.26,0.18,0.115,0.070,0.035};
-    const SDL_Color colors[5]={{236,142,79,16},{255,172,93,24},{255,201,135,38},
-                                {255,224,176,76},{255,247,222,150}};
-    for(int layer=0;layer<5;++layer) {
-        bool hasPrevious=false;
-        Point previous={0,0};
-        for(int i=0;i<=100;++i) {
-            const double a=2.0*PI*i/100.0;
-            const ProjectedPoint projected=GalaxyProjectPoint(
-                std::cos(a)*rings[layer],0.012*std::sin(a*2.0),
-                std::sin(a)*rings[layer],width,height,scale,progress,leaving);
-            Point point={static_cast<int>(std::lround(projected.x)),
-                         static_cast<int>(std::lround(projected.y))};
-            SDL_SetRenderDrawColor(renderer,colors[layer].r,colors[layer].g,
-                colors[layer].b,static_cast<Uint8>(colors[layer].a*alpha/255));
-            if(hasPrevious) SDL_RenderDrawLine(renderer,previous.x,previous.y,point.x,point.y);
-            previous=point;
-            hasPrevious=true;
-        }
-    }
     const ProjectedPoint core=GalaxyProjectPoint(0,0,0,width,height,scale,progress,leaving);
     const int coreRadius=std::max(3,static_cast<int>(9.0*galaxyCameraZoom*scale));
-    DrawGalaxyFilledCircle(renderer,static_cast<int>(core.x),static_cast<int>(core.y),coreRadius*3,
-        {255,178,111,static_cast<Uint8>(alpha*0.20)});
-    DrawGalaxyFilledCircle(renderer,static_cast<int>(core.x),static_cast<int>(core.y),coreRadius*2,
-        {255,216,164,static_cast<Uint8>(alpha*0.55)});
-    DrawGalaxyFilledCircle(renderer,static_cast<int>(core.x),static_cast<int>(core.y),coreRadius,
-        {255,249,222,alpha});
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_ADD);
+    DrawGalaxyFilledCircle(renderer,static_cast<int>(core.x),static_cast<int>(core.y),
+        coreRadius*10,{184,112,69,static_cast<Uint8>(alpha*0.055)});
+    DrawGalaxyFilledCircle(renderer,static_cast<int>(core.x),static_cast<int>(core.y),
+        coreRadius*7,{220,151,91,static_cast<Uint8>(alpha*0.09)});
+    DrawGalaxyFilledCircle(renderer,static_cast<int>(core.x),static_cast<int>(core.y),
+        coreRadius*4,{255,190,119,static_cast<Uint8>(alpha*0.16)});
+    DrawGalaxyFilledCircle(renderer,static_cast<int>(core.x),static_cast<int>(core.y),
+        coreRadius*2,{255,222,174,static_cast<Uint8>(alpha*0.48)});
+    DrawGalaxyFilledCircle(renderer,static_cast<int>(core.x),static_cast<int>(core.y),
+        coreRadius,{255,249,230,alpha});
     DrawGalaxyFilledCircle(renderer,static_cast<int>(core.x),static_cast<int>(core.y),
         std::max(2,coreRadius/3),{255,255,249,alpha});
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_NONE);
 }
 
 void DrawSystemOverlay(SDL_Renderer* renderer,TTF_Font* font,int width,int height) {
@@ -1445,9 +1481,11 @@ void DrawSystemOverlay(SDL_Renderer* renderer,TTF_Font* font,int width,int heigh
         item.depth=p.depth;
         item.x=static_cast<int>(std::lround(p.x));
         item.y=static_cast<int>(std::lround(p.y));
-        item.size=std::max(1,static_cast<int>(particle.size*galaxyCameraZoom));
+        item.size=std::max(1,std::min(2,static_cast<int>(
+            std::lround(particle.size*(0.9+0.1*galaxyCameraZoom)))));
         item.color=particle.color;
         item.color.a=static_cast<Uint8>(item.color.a*fade);
+        item.dustLane=particle.dustLane;
         galaxyDustRenderBuffer.push_back(item);
     }
     std::sort(galaxyDustRenderBuffer.begin(),galaxyDustRenderBuffer.end(),
@@ -1455,62 +1493,20 @@ void DrawSystemOverlay(SDL_Renderer* renderer,TTF_Font* font,int width,int heigh
             return a.depth < b.depth;
         });
     for(const GalaxyDrawParticle& particle:galaxyDustRenderBuffer) {
+        SDL_SetRenderDrawBlendMode(renderer,
+            particle.dustLane ? SDL_BLENDMODE_BLEND : SDL_BLENDMODE_ADD);
         SDL_SetRenderDrawColor(renderer,particle.color.r,particle.color.g,
                                particle.color.b,particle.color.a);
-        SDL_RenderDrawPoint(renderer,particle.x,particle.y);
-        if(particle.size>1) {
-            SDL_RenderDrawPoint(renderer,particle.x+1,particle.y);
-            SDL_RenderDrawPoint(renderer,particle.x,particle.y+1);
+        if(particle.size<=1) {
+            SDL_RenderDrawPoint(renderer,particle.x,particle.y);
+        } else {
+            DrawGalaxyFilledCircle(renderer,particle.x,particle.y,particle.size,particle.color);
         }
     }
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_NONE);
 
-    // Four logarithmic spiral guides make the arm geometry legible through dust.
-    for(int arm=0;arm<4;++arm) {
-        bool havePrevious=false;
-        Point previous={0,0};
-        for(int step=0;step<=100;++step) {
-            const double radial=0.055+0.95*step/100.0;
-            const double angle=arm*(PI*0.5)+std::log(radial/0.055)*0.72;
-            const ProjectedPoint p=GalaxyProjectPoint(std::cos(angle)*radial,0.0,
-                std::sin(angle)*radial,width,height,transitionScale,progress,leaving);
-            const Point point={static_cast<int>(std::lround(p.x)),
-                               static_cast<int>(std::lround(p.y))};
-            SDL_SetRenderDrawColor(renderer,83,131,192,
-                static_cast<Uint8>((entering?80+90*progress:115)*(leaving?1.0-progress:1.0)));
-            if(havePrevious) SDL_RenderDrawLine(renderer,previous.x,previous.y,point.x,point.y);
-            previous=point;
-            havePrevious=true;
-        }
-    }
-
-    // Soft, offset nebula filaments add wispy structure between the dense
-    // dust lanes. They use the same 3D camera transform but are not clickable.
-    for(int arm=0;arm<4;++arm) {
-        for(int wisp=-1;wisp<=1;wisp+=2) {
-            bool havePrevious=false;
-            Point previous={0,0};
-            for(int step=0;step<=82;++step) {
-                const double radial=0.10+0.86*step/82.0;
-                const double angle=arm*(PI*0.5)+std::log(radial/0.055)*0.72+
-                                   wisp*(0.035+radial*0.012);
-                const double radius=radial+wisp*(0.012+radial*0.012);
-                const double heightOffset=std::sin(step*0.17+arm*1.3+wisp)*0.012;
-                const ProjectedPoint p=GalaxyProjectPoint(std::cos(angle)*radius,
-                    heightOffset,std::sin(angle)*radius,width,height,
-                    transitionScale,progress,leaving);
-                const Point point={static_cast<int>(std::lround(p.x)),
-                                   static_cast<int>(std::lround(p.y))};
-                const Uint8 wispAlpha=static_cast<Uint8>((18+((step+arm*7)%16))*
-                    (leaving?1.0-progress:1.0)*(alpha/255.0));
-                SDL_SetRenderDrawColor(renderer,119,145,209,wispAlpha);
-                if(havePrevious) SDL_RenderDrawLine(renderer,previous.x,previous.y,point.x,point.y);
-                previous=point;
-                havePrevious=true;
-            }
-        }
-    }
-
-    // Layered gold-to-white bulge and bright central nucleus.
+    // Cached 3D particles form the spiral arms, nebula clouds and dust lanes;
+    // no thin wireframe guides are drawn.
     DrawGalaxyCore(renderer,width,height,transitionScale,progress,leaving,alpha);
 
     // Render selectable star systems in depth order, above the ambient dust.
@@ -1532,17 +1528,16 @@ void DrawSystemOverlay(SDL_Renderer* renderer,TTF_Font* font,int width,int heigh
         const int px=static_cast<int>(std::lround(projection.x));
         const int py=static_cast<int>(std::lround(projection.y));
         const bool highlighted=(index==hovered||index==selectedGalaxyNode)&&!leaving;
-        const int size=std::max(3,static_cast<int>(node.radius*galaxyCameraZoom*
-                                                    transitionScale*0.72));
+        const int coreSize=highlighted?4:2;
         SDL_Color glow=node.color;
-        glow.a=static_cast<Uint8>(alpha*(highlighted?0.42:0.18));
-        DrawGalaxyFilledCircle(renderer,px,py,size*(highlighted?5:3),glow);
-        glow.a=static_cast<Uint8>(alpha*(highlighted?0.82:0.48));
-        DrawGalaxyFilledCircle(renderer,px,py,size*2,glow);
+        glow.a=static_cast<Uint8>(alpha*(highlighted?0.22:0.10));
+        DrawGalaxyFilledCircle(renderer,px,py,coreSize+8,glow);
+        glow.a=static_cast<Uint8>(alpha*(highlighted?0.46:0.24));
+        DrawGalaxyFilledCircle(renderer,px,py,coreSize+4,glow);
         glow.a=alpha;
-        DrawGalaxyFilledCircle(renderer,px,py,size,glow);
+        DrawGalaxyFilledCircle(renderer,px,py,coreSize,glow);
         if(highlighted)
-            DrawCircleOutline(renderer,px,py,size+5,{220,241,255,alpha},36);
+            DrawCircleOutline(renderer,px,py,coreSize+7,{220,241,255,alpha},36);
     }
 
     if(!leaving) {
@@ -1942,7 +1937,24 @@ void DestroyMenuCaches() {
     DestroyTextCache(discoveryBadgeCache);
 }
 
-
+void DrawInGameCursor(SDL_Renderer* renderer, int cursorX, int cursorY) {
+    if (renderer == nullptr || screenState != ScreenState::Playing) return;
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    DrawCircleOutline(renderer,cursorX,cursorY,11,{55,192,255,90},32);
+    SDL_SetRenderDrawColor(renderer,104,221,255,235);
+    SDL_RenderDrawLine(renderer,cursorX-10,cursorY-3,cursorX-5,cursorY-3);
+    SDL_RenderDrawLine(renderer,cursorX-10,cursorY-3,cursorX-10,cursorY-8);
+    SDL_RenderDrawLine(renderer,cursorX+10,cursorY-3,cursorX+5,cursorY-3);
+    SDL_RenderDrawLine(renderer,cursorX+10,cursorY-3,cursorX+10,cursorY-8);
+    SDL_RenderDrawLine(renderer,cursorX-10,cursorY+3,cursorX-5,cursorY+3);
+    SDL_RenderDrawLine(renderer,cursorX-10,cursorY+3,cursorX-10,cursorY+8);
+    SDL_RenderDrawLine(renderer,cursorX+10,cursorY+3,cursorX+5,cursorY+3);
+    SDL_RenderDrawLine(renderer,cursorX+10,cursorY+3,cursorX+10,cursorY+8);
+    SDL_SetRenderDrawColor(renderer,235,250,255,245);
+    SDL_RenderDrawLine(renderer,cursorX-2,cursorY,cursorX+2,cursorY);
+    SDL_RenderDrawLine(renderer,cursorX,cursorY-2,cursorX,cursorY+2);
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_NONE);
+}
 
 
 } // namespace solar
