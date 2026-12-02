@@ -612,8 +612,8 @@ void DrawRadarSectorScope(SDL_Renderer* renderer, int width, int height) {
     if (!radarActive || width < 180 || height < 180) return;
     const int radius = std::max(64, std::min(105, height / 5));
     const int centerX = radius + 26;
-    const int apexY = std::min(height - 112,
-        std::max(radius + 42, static_cast<int>(height * 0.64)));
+    const int apexY = std::min(height - 76,
+        std::max(radius + 48, static_cast<int>(height * 0.76)));
     const double maxRange = std::max(1100.0, enemyAutoLockRange * 5.5);
     const int segments = 64;
     const double halfAngle = PI / 3.0;
