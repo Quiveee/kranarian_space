@@ -109,7 +109,7 @@ bool LoadAdvancedSettings() {
     int version = 0;
     int fullscreen = 0, godMode = 0, infiniteCoins = 0, customCursor = 1;
     if (!(input >> magic >> version) ||
-        magic != "SOLAR_ADVANCED_SETTINGS" || version != 1 ||
+        magic != "SOLAR_ADVANCED_SETTINGS" || version < 1 || version > 2 ||
         !(input >> fullscreen
                >> advancedSettings.musicVolume
                >> advancedSettings.sfxVolume
@@ -127,6 +127,18 @@ bool LoadAdvancedSettings() {
         return false;
     }
 
+    // Migrate untouched v1 defaults only; preserve any values the player
+    // had deliberately customized in the previous settings format.
+    if (version == 1) {
+        if (advancedSettings.shipTurnRateMultiplier == 2.2)
+            advancedSettings.shipTurnRateMultiplier = 1.0;
+        if (advancedSettings.maxAutopilotPathCornerAngleDegrees == 110.0)
+            advancedSettings.maxAutopilotPathCornerAngleDegrees = 90.0;
+        if (advancedSettings.shipThrustSpeedMultiplier == 1.2)
+            advancedSettings.shipThrustSpeedMultiplier = 1.0;
+        if (advancedSettings.perspectiveDepthMultiplier == 1.3)
+            advancedSettings.perspectiveDepthMultiplier = 1.0;
+    }
     advancedSettings.fullscreenEnabled = fullscreen != 0;
     advancedSettings.sandboxGodMode = godMode != 0;
     advancedSettings.sandboxInfiniteCoins = infiniteCoins != 0;
@@ -146,7 +158,7 @@ bool SaveAdvancedSettings() {
     std::ofstream output(AdvancedSettingsPath().c_str(),
                          std::ios::out | std::ios::trunc);
     if (!output) return false;
-    output << "SOLAR_ADVANCED_SETTINGS 1\n"
+    output << "SOLAR_ADVANCED_SETTINGS 2\n"
            << (advancedSettings.fullscreenEnabled ? 1 : 0) << '\n'
            << std::setprecision(9)
            << advancedSettings.musicVolume << '\n'
