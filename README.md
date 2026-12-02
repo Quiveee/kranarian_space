@@ -44,6 +44,11 @@ SDL2_image has been removed; no extra image, OBJ or audio development package is
 - Three enemy ships patrol near the meteor belt, detect and pursue the player, and respawn
   after a random 15–30 second delay.
 - Existing navigation, combat, score, save, diagnostics, menu and mod systems are retained.
+- Orbital time is independent from ship flight: `1.0x` keeps celestial motion at the calm former 0.06x pace;
+  `T` switches to `5.0x (ORBITS)` while holding the player ship in place.
+- Active forward radar can lock/cycle enemy ships and moons. Guided `Kr-1E` and `Kr-1B`
+  missiles use obstacle-aware guidance, show their tracking telemetry and reload over time.
+- The expanded missile bay and ammunition state persist in save format v4.
 
 ## Project layout
 
@@ -196,7 +201,7 @@ build, so the included default music and effects are available without manual co
 | Enemy targeting | Automatically lock the nearest active enemy in range |
 | Hold `F` | Fire continuously at the upgraded weapon fire rate |
 | Right mouse + move | Manually steer ship |
-| `T` | Toggle 0.06x slow motion |
+| `T` | Toggle `1.0x` flight / `5.0x (ORBITS)`; in fast-forward only the celestial clock advances |
 | `B` | 8x boost for 1.35 seconds; 10-second cooldown |
 | `C` | Recenter the active camera target |
 | `P` | Toggle autopilot |
@@ -205,13 +210,15 @@ build, so the included default music and effects are available without manual co
 | `U` | Coin Upgrade Shop |
 | `H` | Flight manual |
 | `O` | Toggle planetary/lunar orbital motion |
-| `Space` | Pause |
-| `R` | Repair and respawn ship |
+| `R` | Toggle active radar; press again to cycle targets |
+| `Shift+R` | Switch radar off |
+| `Space` | Launch `Kr-1E` at an enemy lock or `Kr-1B` at a moon lock |
+| `X` | Repair and respawn ship |
 | `Esc` | Close overlay, return to pause menu or quit from title screen |
 
 ## Save data and diagnostics
 
-Progress saves score, coins, all four upgrade levels, discovery flags and Journal entries in SDL's per-user data
+Progress saves score, coins, upgrade levels, missile-bay capacity/ammunition/reload timers, discovery flags and Journal entries in SDL's per-user data
 folder. Ship/camera position is reset on load. Every 30 seconds diagnostics append a summary
 to `diagnostics.log` and autosave progression.
 
