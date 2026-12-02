@@ -6,6 +6,7 @@ namespace solar {
 void CheckWorldCollisions();
 // Shares the flight route's celestial-clearance test with guided missiles.
 bool MissilePathPointHasClearance(double x, double z, int targetMoonIndex = -1);
+void UpdateRadarMissilePreview(double realDeltaSeconds);
 bool RecalculateDestinationRoute();
 void StartNavigationToDestination(int destinationIndex);
 void RequestAutopilot();
