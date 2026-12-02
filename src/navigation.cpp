@@ -95,7 +95,8 @@ double DistanceBetween(const WorldPoint& a, const WorldPoint& b) {
 WorldPoint PredictPlanetPosition(int planetIndex, double timeAhead) {
     if (planetIndex < 0 || planetIndex >= activePlanetCount) return {0.0, 0.0};
     const Planet& planet = planets[planetIndex];
-    const double predictedAngle = planet.angle + planet.speed * timeAhead * 60.0;
+    const double predictedAngle = planet.angle + planet.speed * timeAhead *
+                                 60.0 * ORBIT_BASE_TIME_SCALE;
     return {planet.orbitRadius * std::cos(predictedAngle),
             planet.orbitRadius * std::sin(predictedAngle)};
 }
@@ -120,7 +121,8 @@ void PredictRouteDestination(int destinationIndex, double timeAhead,
             return;
         }
         const Moon& moon = moons[moonIndex];
-        const double moonAngle = moon.angle + moon.speed * timeAhead * 60.0;
+        const double moonAngle = moon.angle + moon.speed * timeAhead *
+                                 60.0 * ORBIT_BASE_TIME_SCALE;
         destination = {
             orbitCenter.x + moon.orbitRadius * std::cos(moonAngle),
             orbitCenter.z + moon.orbitRadius * std::sin(moonAngle)
