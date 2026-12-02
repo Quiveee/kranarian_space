@@ -928,10 +928,12 @@ bool CommitAdvancedNumericEdit() {
 void BeginAdvancedNumericEdit(int field) {
     CommitAdvancedNumericEdit();
     activeAdvancedNumericField = field;
-    char buffer[48];
-    std::snprintf(buffer, sizeof(buffer), "%.8g", AdvancedSliderValue(field));
-    advancedNumericBuffer = buffer;
+    advancedNumericBuffer.clear();
     SDL_StartTextInput();
+}
+
+SDL_Rect AdvancedNumericBoxRect(int cx, int cy, int rowOffset) {
+    return {cx + 104, cy + rowOffset - 25, 96, 28};
 }
 
 bool IsNumericAdvancedField(int index) {
@@ -1056,7 +1058,7 @@ void DrawAdvancedSlider(SDL_Renderer* renderer, TTF_Font* font, int cx, int cy,
     if (IsNumericAdvancedField(index)) {
         DrawMenuText(renderer, font, label, cx - 56,
                      cy + rowOffset - 18, {220,235,249,255});
-        const SDL_Rect valueBox = {cx + 104, cy + rowOffset - 25, 96, 28};
+        const SDL_Rect valueBox = AdvancedNumericBoxRect(cx, cy, rowOffset);
         const bool editing = activeAdvancedNumericField == index;
         SDL_SetRenderDrawColor(renderer, editing ? 23 : 12,
                                editing ? 54 : 34, editing ? 68 : 54, 255);
@@ -2387,7 +2389,45 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
                      {139, 188, 225, 255});
 }
 
+
+bool HandleAdvancedSettingsTextInput(const char* utf8Text) {
+    if (activeAdvancedNumericField < 0 || utf8Text == nullptr) return false;
+    for (const unsigned char* p =
+             reinterpret_cast<const unsigned char*>(utf8Text); *p != 0; ++p) {
+        const char c = static_cast<char>(*p);
+        if (c >= '0' && c <= '9' && advancedNumericBuffer.size() < 16) {
+            advancedNumericBuffer.push_back(c);
+        } else if (c == '.' &&
+                   advancedNumericBuffer.find('.') == std::string::npos &&
+                   advancedNumericBuffer.size() < 16) {
+            advancedNumericBuffer.push_back(c);
+        }
+        // Minus signs, exponents and all non-decimal characters are ignored.
+    }
+    return true;
+}
+
+bool HandleAdvancedSettingsKeyDown(SDL_Keycode key) {
+    if (activeAdvancedNumericField < 0) return false;
+    if (key == SDLK_RETURN || key == SDLK_KP_ENTER) {
+        CommitAdvancedNumericEdit();
+        return true;
+    }
+    if (key == SDLK_ESCAPE) {
+        CancelAdvancedNumericEdit();
+        return true;
+    }
+    if (key == SDLK_BACKSPACE) {
+        if (!advancedNumericBuffer.empty()) advancedNumericBuffer.pop_back();
+        return true;
+    }
+    // SDL_TEXTINPUT supplies printable decimal characters; consume other keys
+    // so they cannot trigger gameplay or navigate away from the edited field.
+    return true;
+}
+
 bool HandleMenuClick(int x,int y,int width,int height) {
+    CommitAdvancedNumericEdit();
     PlaySound(SoundEffect::UiClick);
     menuMouseX=x; menuMouseY=y; activeVolumeSlider=-1; activeAdvancedSlider=-1;
     const int cx=width/2,cy=height/2;
@@ -2462,6 +2502,12 @@ bool HandleMenuClick(int x,int y,int width,int height) {
             return true;
         }
         if (advancedSettingsPage==0) {
+            for (int i = 0; i < 4; ++i) {
+                if (InRect(AdvancedNumericBoxRect(cx, cy, rowOffsets[i]), x, y)) {
+                    BeginAdvancedNumericEdit(i);
+                    return true;
+                }
+            }
             for (int i=0;i<4;++i) {
                 const SDL_Rect track={cx-150,cy+rowOffsets[i]+3,300,20};
                 if (InRect(track,x,y)) {
@@ -2488,6 +2534,10 @@ bool HandleMenuClick(int x,int y,int width,int height) {
             if (InRect(cursorRect,x,y)) {
                 advancedSettings.customCursorConfined=!advancedSettings.customCursorConfined;
                 SaveAdvancedSettings();
+                return true;
+            }
+            if (InRect(AdvancedNumericBoxRect(cx, cy, 35), x, y)) {
+                BeginAdvancedNumericEdit(5);
                 return true;
             }
             const SDL_Rect pitchTrack={cx-150,cy-32,300,20};
@@ -2549,6 +2599,7 @@ void EndMenuMouseInteraction() {
 }
 
 void CloseMenuScreen() {
+    CommitAdvancedNumericEdit();
     if (screenState == ScreenState::AdvancedSettings) screenState = ScreenState::Settings;
     else if(screenState==ScreenState::Mods) screenState=modsReturnScreen;
     else screenState=settingsReturnScreen;
