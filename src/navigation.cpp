@@ -569,6 +569,9 @@ bool RecalculateDestinationRoute() {
             if (blendLength > 1e-5)
                 routeApproachDirection = {blendX / blendLength, blendZ / blendLength};
             routeOrbitDirection = orbitDirection;
+            routeOrbitCenter.x += (orbitCenter.x - routeOrbitCenter.x) * 0.32;
+            routeOrbitCenter.z += (orbitCenter.z - routeOrbitCenter.z) * 0.32;
+            routeEntryOrbitRadius += (approachDistance - routeEntryOrbitRadius) * 0.32;
             routeReplanElapsed = 0.0;
             return true;
         }
@@ -577,6 +580,8 @@ bool RecalculateDestinationRoute() {
     routeWaypoints.swap(bestRoute);
     routeApproachDirection = bestApproachDirection;
     routeOrbitDirection = orbitDirection;
+    routeOrbitCenter = orbitCenter;
+    routeEntryOrbitRadius = approachDistance;
     routeWaypointIndex = routeWaypoints.size() > 1 ? 1 : 0;
     routeLookaheadDistance = std::max(60.0, routeMinimumTurningRadius * 0.52);
     routeReplanElapsed = 0.0;
@@ -992,6 +997,8 @@ void RepairShip() {
     routeLookaheadDistance = 80.0;
     autopilotThrottle = 1.0;
     routeOrbitDirection = 1.0;
+    routeOrbitCenter = {0.0, 0.0};
+    routeEntryOrbitRadius = 82.0;
     isGuidingShip = false;
     lockedEnemyIndex = -1;
     scanningMoonIndex = -1;
