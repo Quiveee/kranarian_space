@@ -603,19 +603,31 @@ void DrawWorldArrivalEffects(SDL_Renderer* renderer,
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     for (const ArrivalEffect& effect : effects) {
         const double progress = 1.0 - Clamp01(effect.life / effect.maxLife);
-        const double radius = effect.baseRadius + progress * 34.0;
+        const double expansion = effect.seismic ? 68.0 : 42.0;
+        const double radius = effect.baseRadius + progress * expansion;
         const Uint8 alpha = static_cast<Uint8>(220.0 * (1.0 - progress));
-        for (int i = 0; i < 72; ++i) {
-            const double a0 = 2.0 * PI * i / 72.0;
-            const double a1 = 2.0 * PI * (i + 1) / 72.0;
-            const Point a = WorldToScreenPoint(
-                {effect.x + std::cos(a0) * radius,
-                 effect.z + std::sin(a0) * radius}, width, height);
-            const Point b = WorldToScreenPoint(
-                {effect.x + std::cos(a1) * radius,
-                 effect.z + std::sin(a1) * radius}, width, height);
-            SDL_SetRenderDrawColor(renderer, 112, 222, 255, alpha);
-            SDL_RenderDrawLine(renderer, a.x, a.y, b.x, b.y);
+        const SDL_Color ringColor = effect.seismic
+            ? SDL_Color{255, 190, 94, alpha}
+            : (effect.fiery ? SDL_Color{255, 112, 58, alpha}
+                            : SDL_Color{112, 222, 255, alpha});
+        const int rings = effect.seismic ? 3 : (effect.fiery ? 2 : 1);
+        for (int ring = 0; ring < rings; ++ring) {
+            const double ringRadius = radius * (1.0 - ring * 0.13);
+            const Uint8 ringAlpha = static_cast<Uint8>(
+                alpha * (1.0 - ring * 0.22));
+            SDL_SetRenderDrawColor(renderer, ringColor.r, ringColor.g,
+                                   ringColor.b, ringAlpha);
+            for (int i = 0; i < 72; ++i) {
+                const double a0 = 2.0 * PI * i / 72.0;
+                const double a1 = 2.0 * PI * (i + 1) / 72.0;
+                const Point a = WorldToScreenPoint(
+                    {effect.x + std::cos(a0) * ringRadius,
+                     effect.z + std::sin(a0) * ringRadius}, width, height);
+                const Point b = WorldToScreenPoint(
+                    {effect.x + std::cos(a1) * ringRadius,
+                     effect.z + std::sin(a1) * ringRadius}, width, height);
+                SDL_RenderDrawLine(renderer, a.x, a.y, b.x, b.y);
+            }
         }
     }
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
