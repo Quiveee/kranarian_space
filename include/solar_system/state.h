@@ -50,6 +50,8 @@ extern double routeMinimumTurningRadius;
 extern double routeLookaheadDistance;
 extern double autopilotThrottle;
 extern double routeOrbitDirection;
+extern WorldPoint routeOrbitCenter;
+extern double routeEntryOrbitRadius;
 extern bool orbitingDestination;
 extern double shipOrbitAngle;
 extern double shipOrbitRadius;
