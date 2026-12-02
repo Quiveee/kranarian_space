@@ -9,14 +9,14 @@
 namespace solar {
 
 AdvancedSettings::AdvancedSettings()
-    : shipTurnRateMultiplier(2.2),
-      maxAutopilotPathCornerAngleDegrees(110.0),
-      shipThrustSpeedMultiplier(1.2),
+    : shipTurnRateMultiplier(1.0),
+      maxAutopilotPathCornerAngleDegrees(90.0),
+      shipThrustSpeedMultiplier(1.0),
       weaponFireRateRangeMultiplier(1.0),
       sandboxGodMode(false),
       sandboxInfiniteCoins(false),
       cameraPitchDefault(-0.52),
-      perspectiveDepthMultiplier(1.3),
+      perspectiveDepthMultiplier(1.0),
       customCursorConfined(true),
       fullscreenEnabled(false),
       musicVolume(0.55),
@@ -77,17 +77,17 @@ std::string AdvancedSettingsPath() {
 
 void ClampAdvancedSettings() {
     advancedSettings.shipTurnRateMultiplier =
-        std::max(0.5, std::min(5.0, advancedSettings.shipTurnRateMultiplier));
+        std::max(0.01, std::min(100.0, advancedSettings.shipTurnRateMultiplier));
     advancedSettings.maxAutopilotPathCornerAngleDegrees =
-        std::max(30.0, std::min(180.0, advancedSettings.maxAutopilotPathCornerAngleDegrees));
+        std::max(0.01, std::min(100.0, advancedSettings.maxAutopilotPathCornerAngleDegrees));
     advancedSettings.shipThrustSpeedMultiplier =
-        std::max(0.5, std::min(5.0, advancedSettings.shipThrustSpeedMultiplier));
+        std::max(0.01, std::min(100.0, advancedSettings.shipThrustSpeedMultiplier));
     advancedSettings.weaponFireRateRangeMultiplier =
-        std::max(0.5, std::min(5.0, advancedSettings.weaponFireRateRangeMultiplier));
+        std::max(0.01, std::min(100.0, advancedSettings.weaponFireRateRangeMultiplier));
     advancedSettings.cameraPitchDefault =
         std::max(-1.20, std::min(1.20, advancedSettings.cameraPitchDefault));
     advancedSettings.perspectiveDepthMultiplier =
-        std::max(0.5, std::min(2.5, advancedSettings.perspectiveDepthMultiplier));
+        std::max(0.01, std::min(100.0, advancedSettings.perspectiveDepthMultiplier));
     advancedSettings.musicVolume =
         std::max(0.0, std::min(1.0, advancedSettings.musicVolume));
     advancedSettings.sfxVolume =
