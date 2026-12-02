@@ -4,6 +4,7 @@
 #include "solar_system/audio.h"
 #include "solar_system/system_generator.h"
 #include "solar_system/mod_manager.h"
+#include "settings.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -841,6 +842,8 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
 
 namespace {
 int activeVolumeSlider = -1;
+int activeAdvancedSlider = -1;
+int advancedSettingsPage = 0;
 ScreenState settingsReturnScreen = ScreenState::MainMenu;
 SDL_Rect MenuButtonRect(int cx, int cy, int yOffset) {
     SDL_Rect r = {cx - 150, cy + yOffset - 22, 300, 44};
@@ -894,6 +897,85 @@ int VolumeFromMouse(int x, int width) {
     const int trackLeft = width / 2 - 130;
     const int trackWidth = 260;
     return std::max(0, std::min(100, (x - trackLeft) * 100 / trackWidth));
+}
+
+double AdvancedSliderMinimum(int index) {
+    switch (index) {
+        case 0: case 2: case 3: case 5: return 0.5;
+        case 1: return 30.0;
+        case 4: return -1.20;
+        default: return 0.0;
+    }
+}
+
+double AdvancedSliderMaximum(int index) {
+    switch (index) {
+        case 0: case 2: case 3: return 5.0;
+        case 1: return 180.0;
+        case 4: return 1.20;
+        case 5: return 2.5;
+        default: return 1.0;
+    }
+}
+
+double AdvancedSliderValue(int index) {
+    switch (index) {
+        case 0: return advancedSettings.shipTurnRateMultiplier;
+        case 1: return advancedSettings.maxAutopilotPathCornerAngleDegrees;
+        case 2: return advancedSettings.shipThrustSpeedMultiplier;
+        case 3: return advancedSettings.weaponFireRateRangeMultiplier;
+        case 4: return advancedSettings.cameraPitchDefault;
+        case 5: return advancedSettings.perspectiveDepthMultiplier;
+        default: return 0.0;
+    }
+}
+
+void SetAdvancedSliderValue(int index, double value) {
+    switch (index) {
+        case 0: advancedSettings.shipTurnRateMultiplier = value; break;
+        case 1: advancedSettings.maxAutopilotPathCornerAngleDegrees = value; break;
+        case 2: advancedSettings.shipThrustSpeedMultiplier = value; break;
+        case 3: advancedSettings.weaponFireRateRangeMultiplier = value; break;
+        case 4: advancedSettings.cameraPitchDefault = value; break;
+        case 5: advancedSettings.perspectiveDepthMultiplier = value; break;
+        default: return;
+    }
+    ClampAdvancedSettings();
+}
+
+void UpdateAdvancedSliderFromMouse(int index, int mouseX, int width) {
+    const double minimum = AdvancedSliderMinimum(index);
+    const double maximum = AdvancedSliderMaximum(index);
+    const double t = std::max(0.0, std::min(1.0,
+        static_cast<double>(mouseX - (width / 2 - 150)) / 300.0));
+    SetAdvancedSliderValue(index, minimum + (maximum - minimum) * t);
+}
+
+std::string SettingNumber(double value, int decimals, const char* suffix) {
+    char buffer[48];
+    std::snprintf(buffer, sizeof(buffer), "%.*f%s", decimals, value, suffix);
+    return std::string(buffer);
+}
+
+void DrawAdvancedSlider(SDL_Renderer* renderer, TTF_Font* font, int cx, int cy,
+                        int rowOffset, int index, const std::string& label,
+                        int decimals, const char* suffix) {
+    const double minimum = AdvancedSliderMinimum(index);
+    const double maximum = AdvancedSliderMaximum(index);
+    const double value = AdvancedSliderValue(index);
+    const double t = (value - minimum) / (maximum - minimum);
+    DrawMenuText(renderer, font, label + "  " + SettingNumber(value,decimals,suffix),
+                 cx, cy + rowOffset - 18, {220,235,249,255});
+    SDL_Rect track = {cx-150,cy+rowOffset+8,300,10};
+    SDL_SetRenderDrawColor(renderer,35,53,76,255);
+    SDL_RenderFillRect(renderer,&track);
+    SDL_Rect fill = track;
+    fill.w = static_cast<int>(track.w * std::max(0.0,std::min(1.0,t)));
+    SDL_SetRenderDrawColor(renderer,74,191,255,255);
+    SDL_RenderFillRect(renderer,&fill);
+    SDL_Rect knob = {track.x+fill.w-7,track.y-5,14,20};
+    SDL_SetRenderDrawColor(renderer,220,245,255,255);
+    SDL_RenderFillRect(renderer,&knob);
 }
 }
 namespace {
@@ -1704,7 +1786,8 @@ void DrawUpgradeShop(SDL_Renderer* renderer, TTF_Font* font, int width, int heig
     SDL_RenderDrawRect(renderer, &panel);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
     DrawMenuText(renderer, font, "COIN UPGRADE SHOP", cx, panel.y + 20, {151, 222, 255, 255});
-    DrawMenuText(renderer, font, "COINS AVAILABLE: " + std::to_string(coins),
+    DrawMenuText(renderer, font, "COINS AVAILABLE: " +
+                 (advancedSettings.sandboxInfiniteCoins ? std::string("INFINITE") : std::to_string(coins)),
                  cx, panel.y + 50, {255, 218, 135, 255});
     DrawSmallButton(renderer, font, UpgradeShopCloseRect(cx, cy), "X");
 
@@ -1771,12 +1854,12 @@ bool HandleUpgradeShopClick(int x, int y, int width, int height) {
             return true;
         }
         const int cost = UpgradeCost(i, *levels[i]);
-        if (coins < cost) {
+        if (!advancedSettings.sandboxInfiniteCoins && coins < cost) {
             upgradeShopStatus = "Not enough coins";
             return true;
         }
         PlaySound(SoundEffect::UiClick);
-        coins -= cost;
+        if (!advancedSettings.sandboxInfiniteCoins) coins -= cost;
         ++(*levels[i]);
         ApplyUpgradeLevel(i);
         SaveGame();
@@ -1805,7 +1888,9 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
     SDL_Rect shade={0,0,width,height}; SDL_RenderFillRect(renderer,&shade);
     const int cx=width/2,cy=height/2;
     const int panelHeight=screenState==ScreenState::MainMenu?650:
-        (screenState==ScreenState::Paused?620:(screenState==ScreenState::Mods?700:470));
+        (screenState==ScreenState::Paused?620:
+         (screenState==ScreenState::Mods?700:
+          (screenState==ScreenState::AdvancedSettings?700:520)));
     SDL_Rect panel={cx-235,cy-panelHeight/2,470,panelHeight};
     SDL_SetRenderDrawColor(renderer,5,15,34,248); SDL_RenderFillRect(renderer,&panel);
     SDL_SetRenderDrawColor(renderer,71,159,225,245); SDL_RenderDrawRect(renderer,&panel);
@@ -1855,8 +1940,53 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
         SDL_SetRenderDrawColor(renderer,255,166,89,255); SDL_RenderFillRect(renderer,&sfxTrack);
         DrawMenuButton(renderer,font,cx,cy,85,
             fullscreenEnabled ? "FULLSCREEN: ON" : "FULLSCREEN: OFF");
-        DrawMenuButton(renderer,font,cx,cy,145,"BACK",true);
-        DrawMenuText(renderer,font,"Audio files are optional in assets/audio/.",cx,panel.y+panel.h-31,{151,181,210,255});
+        DrawMenuButton(renderer,font,cx,cy,145,"ADVANCED SETTINGS");
+        DrawMenuButton(renderer,font,cx,cy,205,"BACK",true);
+        DrawMenuText(renderer,font,"Standard display and audio options",cx,panel.y+panel.h-31,{151,181,210,255});
+    } else if (screenState == ScreenState::AdvancedSettings) {
+        DrawMenuText(renderer,font,"ADVANCED FLIGHT & SANDBOX CONTROLS",
+                     cx,cy-240,{151,222,255,255});
+        if (advancedSettingsPage == 0) {
+            DrawAdvancedSlider(renderer,font,cx,cy,-160,0,
+                "SHIP TURN RATE / MANEUVERABILITY",1,"x");
+            DrawAdvancedSlider(renderer,font,cx,cy,-70,1,
+                "MAX AUTOPILOT PATH CORNER ANGLE",0," deg");
+            DrawAdvancedSlider(renderer,font,cx,cy,20,2,
+                "SHIP THRUST & TOP SPEED",1,"x");
+            DrawAdvancedSlider(renderer,font,cx,cy,110,3,
+                "WEAPON FIRE RATE & LASER RANGE",1,"x");
+            DrawMenuText(renderer,font,
+                "Higher maneuverability and thrust make flight more responsive.",
+                cx,cy+155,{137,174,205,255});
+        } else {
+            const int row0=-175,row1=-105,row2=-35,row3=35,row4=105;
+            const SDL_Rect godRect={cx-118,cy+row0-2,236,34};
+            const SDL_Rect coinsRect={cx-118,cy+row1-2,236,34};
+            const SDL_Rect cursorRect={cx-150,cy+row4-2,300,34};
+            DrawMenuText(renderer,font,"[SANDBOX] GOD MODE / INFINITE HULL",
+                         cx,cy+row0-24,{220,235,249,255});
+            DrawSmallButton(renderer,font,godRect,
+                advancedSettings.sandboxGodMode?"GOD MODE: ON":"GOD MODE: OFF");
+            DrawMenuText(renderer,font,"[SANDBOX] INFINITE COINS",
+                         cx,cy+row1-24,{220,235,249,255});
+            DrawSmallButton(renderer,font,coinsRect,
+                advancedSettings.sandboxInfiniteCoins?"INFINITE COINS: ON":"INFINITE COINS: OFF");
+            DrawAdvancedSlider(renderer,font,cx,cy,row2,4,
+                "CAMERA PITCH DEFAULT",2," rad");
+            DrawAdvancedSlider(renderer,font,cx,cy,row3,5,
+                "PERSPECTIVE DEPTH & FAR FOG",1,"x");
+            DrawMenuText(renderer,font,"CURSOR MODE",
+                         cx,cy+row4-24,{220,235,249,255});
+            DrawSmallButton(renderer,font,cursorRect,
+                advancedSettings.customCursorConfined
+                    ?"CONFINED CUSTOM CURSOR":"STANDARD UNLOCKED OS CURSOR");
+        }
+        DrawSmallButton(renderer,font,{cx-150,cy+177,120,34},"PREVIOUS");
+        DrawSmallButton(renderer,font,{cx+30,cy+177,120,34},"NEXT");
+        DrawMenuText(renderer,font,"PAGE "+std::to_string(advancedSettingsPage+1)+" / 2",
+                     cx,cy+216,{145,177,204,255});
+        DrawMenuButton(renderer,font,cx,cy,250,"RESET DEFAULTS");
+        DrawMenuButton(renderer,font,cx,cy,305,"BACK",true);
     } else if(screenState==ScreenState::Mods) {
         DrawMenuText(renderer,font,"MOD MANAGER",cx,cy-178,{151,222,255,255});
         DrawMenuText(renderer,font,"Enable add-ons, then reload to apply their assets.",cx,cy-151,{135,157,185,255});
@@ -1892,13 +2022,13 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
         DrawMenuButton(renderer,font,cx,cy,275,"BACK");
     }
     if (screenState == ScreenState::MainMenu || screenState == ScreenState::Paused)
-        DrawMenuText(renderer, font, "v10.0 — Milestone 4", 118, height - 28,
+        DrawMenuText(renderer, font, "v10.1 — Advanced Settings", 118, height - 28,
                      {139, 188, 225, 255});
 }
 
 bool HandleMenuClick(int x,int y,int width,int height) {
     PlaySound(SoundEffect::UiClick);
-    menuMouseX=x; menuMouseY=y; activeVolumeSlider=-1;
+    menuMouseX=x; menuMouseY=y; activeVolumeSlider=-1; activeAdvancedSlider=-1;
     const int cx=width/2,cy=height/2;
     const auto hit=[cx,cy,x,y](int offset) {
         const SDL_Rect r=MenuButtonRect(cx,cy,offset);
@@ -1936,12 +2066,82 @@ bool HandleMenuClick(int x,int y,int width,int height) {
             SaveDisplaySettings();
             return true;
         }
-        if(hit(145)){ screenState=settingsReturnScreen; return true; }
+        if(hit(145)){
+            advancedSettingsPage=0;
+            activeAdvancedSlider=-1;
+            screenState=ScreenState::AdvancedSettings;
+            return true;
+        }
+        if(hit(205)){ SaveAdvancedSettings(); screenState=settingsReturnScreen; return true; }
         const int musicY=cy-48,sfxY=cy+32;
         if(std::abs(y-musicY)<=16&&x>=cx-130&&x<=cx+130){ activeVolumeSlider=0; musicVolume=VolumeFromMouse(x,width)/100.0;
             SetAudioVolumes(musicVolume,sfxVolume); return true; }
         if(std::abs(y-sfxY)<=16&&x>=cx-130&&x<=cx+130){ activeVolumeSlider=1; sfxVolume=VolumeFromMouse(x,width)/100.0;
             SetAudioVolumes(musicVolume,sfxVolume); return true; }
+    } else if (screenState == ScreenState::AdvancedSettings) {
+        const int rowOffsets[4] = {-160,-70,20,110};
+        if (hit(250)) {
+            ResetAdvancedSettingsDefaults();
+            SetAudioVolumes(musicVolume,sfxVolume);
+            activeAdvancedSlider=-1;
+            return true;
+        }
+        if (hit(305)) {
+            SaveAdvancedSettings();
+            activeAdvancedSlider=-1;
+            screenState=ScreenState::Settings;
+            return true;
+        }
+        if (InRect({cx-150,cy+177,120,34},x,y)) {
+            advancedSettingsPage=0;
+            return true;
+        }
+        if (InRect({cx+30,cy+177,120,34},x,y)) {
+            advancedSettingsPage=1;
+            return true;
+        }
+        if (advancedSettingsPage==0) {
+            for (int i=0;i<4;++i) {
+                const SDL_Rect track={cx-150,cy+rowOffsets[i]+3,300,20};
+                if (InRect(track,x,y)) {
+                    activeAdvancedSlider=i;
+                    UpdateAdvancedSliderFromMouse(i,x,width);
+                    return true;
+                }
+            }
+        } else {
+            const SDL_Rect godRect={cx-118,cy-177,236,34};
+            const SDL_Rect coinsRect={cx-118,cy-107,236,34};
+            const SDL_Rect cursorRect={cx-150,cy+103,300,34};
+            if (InRect(godRect,x,y)) {
+                advancedSettings.sandboxGodMode=!advancedSettings.sandboxGodMode;
+                if (advancedSettings.sandboxGodMode) shipHealth=3;
+                SaveAdvancedSettings();
+                return true;
+            }
+            if (InRect(coinsRect,x,y)) {
+                advancedSettings.sandboxInfiniteCoins=!advancedSettings.sandboxInfiniteCoins;
+                SaveAdvancedSettings();
+                return true;
+            }
+            if (InRect(cursorRect,x,y)) {
+                advancedSettings.customCursorConfined=!advancedSettings.customCursorConfined;
+                SaveAdvancedSettings();
+                return true;
+            }
+            const SDL_Rect pitchTrack={cx-150,cy-32,300,20};
+            const SDL_Rect depthTrack={cx-150,cy+38,300,20};
+            if (InRect(pitchTrack,x,y)) {
+                activeAdvancedSlider=4;
+                UpdateAdvancedSliderFromMouse(4,x,width);
+                return true;
+            }
+            if (InRect(depthTrack,x,y)) {
+                activeAdvancedSlider=5;
+                UpdateAdvancedSliderFromMouse(5,x,width);
+                return true;
+            }
+        }
     } else if(screenState==ScreenState::Mods) {
         const std::vector<ModInfo>& mods=GetDiscoveredMods();
         const int pageSize=7;
@@ -1967,6 +2167,10 @@ void HandleMenuMouseMove(int x, int y, int width) {
     menuMouseX = x;
     menuMouseY = y;
     if (x < 0 || y < 0) return; // Window-leave clears hover without moving sliders.
+    if (screenState == ScreenState::AdvancedSettings && activeAdvancedSlider >= 0) {
+        UpdateAdvancedSliderFromMouse(activeAdvancedSlider,x,width);
+        return;
+    }
     if (screenState != ScreenState::Settings || activeVolumeSlider < 0) return;
     const double value = VolumeFromMouse(x, width) / 100.0;
     if (activeVolumeSlider == 0) musicVolume = value;
@@ -1976,12 +2180,16 @@ void HandleMenuMouseMove(int x, int y, int width) {
 
 void EndMenuMouseInteraction() {
     const bool changedVolume = activeVolumeSlider >= 0;
+    const bool changedAdvanced = activeAdvancedSlider >= 0;
     activeVolumeSlider = -1;
+    activeAdvancedSlider = -1;
     if (changedVolume) SaveAudioSettings();
+    if (changedAdvanced) SaveAdvancedSettings();
 }
 
 void CloseMenuScreen() {
-    if(screenState==ScreenState::Mods) screenState=modsReturnScreen;
+    if (screenState == ScreenState::AdvancedSettings) screenState = ScreenState::Settings;
+    else if(screenState==ScreenState::Mods) screenState=modsReturnScreen;
     else screenState=settingsReturnScreen;
 }
 
