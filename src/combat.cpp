@@ -301,7 +301,7 @@ void UpdateProjectiles(double realDeltaSeconds, double simulationDelta) {
             if (!enemy.active) continue;
             const double dx = projectile.position.x - enemy.position.x;
             const double dz = projectile.position.z - enemy.position.z;
-            const double hitRadius = enemy.radius + 2.0;
+            const double hitRadius = enemy.radius + 11.5;
             if (dx * dx + dz * dz <= hitRadius * hitRadius) {
                 enemy.hullIntegrity -= laserDamageMultiplier;
                 projectile.life = 0.0;
