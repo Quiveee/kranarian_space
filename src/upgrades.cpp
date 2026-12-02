@@ -31,8 +31,12 @@ const std::vector<UpgradeShopItem> kItems = {
      UpgradeShopCategory::Consumables, 7, true},
     {"WC", "OVERCHARGE WARP CELL", "15s super-speed; boost cooldown is held at zero",
      UpgradeShopCategory::Consumables, 10, true},
-    {"MB", "MISSILE BAY EXPANSION", "+1 maximum Kr-1E and Kr-1B round; fully resupplies both bays",
-     UpgradeShopCategory::WeaponsDefense, 8, false}
+    {"E1", "KR-1E MISSILE RACK", "+1 Kr-1E anti-ship missile slot (maximum 4)",
+     UpgradeShopCategory::WeaponsDefense, 8, false},
+    {"B1", "KR-1B BOMB BAY", "+1 Kr-1B moon-strike bomb slot (maximum 4)",
+     UpgradeShopCategory::WeaponsDefense, 8, false},
+    {"RS", "MISSILE RESTOCK", "Instantly refills all Kr-1E and Kr-1B ammunition",
+     UpgradeShopCategory::Consumables, 5, true}
 };
 
 int ClampLevel(int level) {
@@ -56,7 +60,8 @@ int UpgradeShopItemLevel(int index) {
         case 6: return ClampLevel(quantumScannerUpgradeLevel);
         case 7: return ClampLevel(bountyDiscoveryMagnetUpgradeLevel);
         case 8: return ClampLevel(targetLockUpgradeLevel);
-        case 11: return ClampLevel(missileBayUpgradeLevel);
+        case 11: return std::max(0, std::min(3, kr1ERackUpgradeLevel));
+        case 12: return std::max(0, std::min(3, kr1BBombBayUpgradeLevel));
         default: return -1;
     }
 }
@@ -66,7 +71,8 @@ int UpgradeShopItemCost(int index) {
     const UpgradeShopItem& item = kItems[static_cast<std::size_t>(index)];
     if (item.consumable) return item.baseCost;
     const int level = UpgradeShopItemLevel(index);
-    if (level < 0 || level >= 5) return 0;
+    const int maximumLevel = (index == 11 || index == 12) ? 3 : 5;
+    if (level < 0 || level >= maximumLevel) return 0;
     const int nextLevel = level + 1;
     return item.baseCost * nextLevel * nextLevel;
 }
@@ -76,7 +82,8 @@ void ApplyUpgradeDerivedStats() {
     weaponUpgradeLevel = ClampLevel(weaponUpgradeLevel);
     laserUpgradeLevel = ClampLevel(laserUpgradeLevel);
     targetLockUpgradeLevel = ClampLevel(targetLockUpgradeLevel);
-    missileBayUpgradeLevel = ClampLevel(missileBayUpgradeLevel);
+    kr1ERackUpgradeLevel = std::max(0, std::min(3, kr1ERackUpgradeLevel));
+    kr1BBombBayUpgradeLevel = std::max(0, std::min(3, kr1BBombBayUpgradeLevel));
     vectoredThrusterUpgradeLevel = ClampLevel(vectoredThrusterUpgradeLevel);
     reinforcedHullUpgradeLevel = ClampLevel(reinforcedHullUpgradeLevel);
     deflectorShieldUpgradeLevel = ClampLevel(deflectorShieldUpgradeLevel);
@@ -92,8 +99,8 @@ void ApplyUpgradeDerivedStats() {
     laserProjectileLifetime =
         LASER_PROJECTILE_LIFETIME * (1.0 + 0.20 * laserUpgradeLevel);
     enemyAutoLockRange = 160.0 * (1.0 + 0.20 * targetLockUpgradeLevel);
-    kr1EMaxAmmo = 3 + missileBayUpgradeLevel;
-    kr1BMaxAmmo = 2 + missileBayUpgradeLevel;
+    kr1EMaxAmmo = 1 + kr1ERackUpgradeLevel;
+    kr1BMaxAmmo = 1 + kr1BBombBayUpgradeLevel;
     kr1EAmmo = std::max(0, std::min(kr1EMaxAmmo, kr1EAmmo));
     kr1BAmmo = std::max(0, std::min(kr1BMaxAmmo, kr1BAmmo));
     scanSpeedMultiplier = 1.0 + 0.25 * quantumScannerUpgradeLevel;
@@ -173,9 +180,12 @@ bool PurchaseUpgradeShopItem(int index, std::string& result) {
             result = "Warp Cell is already queued or active";
             return false;
         }
-    } else if (UpgradeShopItemLevel(index) >= 5) {
-        result = "This module is already at maximum tier";
-        return false;
+    } else {
+        const int maximumLevel = (index == 11 || index == 12) ? 3 : 5;
+        if (UpgradeShopItemLevel(index) >= maximumLevel) {
+            result = "This module is already at maximum tier";
+            return false;
+        }
     }
 
     if (!advancedSettings.sandboxInfiniteCoins && coins < cost) {
@@ -245,13 +255,31 @@ bool PurchaseUpgradeShopItem(int index, std::string& result) {
             result = "Warp Cell purchased: close the shop to activate for 15 seconds";
             break;
         case 11:
-            ++missileBayUpgradeLevel;
+            ++kr1ERackUpgradeLevel;
             ApplyUpgradeDerivedStats();
+            kr1EAmmo = std::min(kr1EMaxAmmo, kr1EAmmo + 1);
+            if (kr1EAmmo < kr1EMaxAmmo && kr1EReloadTimer <= 0.0)
+                kr1EReloadTimer = 8.0;
+            result = "Kr-1E Missile Rack upgraded to Lv. " +
+                std::to_string(kr1ERackUpgradeLevel) + " (+" +
+                std::to_string(kr1EMaxAmmo) + " total slots)";
+            break;
+        case 12:
+            ++kr1BBombBayUpgradeLevel;
+            ApplyUpgradeDerivedStats();
+            kr1BAmmo = std::min(kr1BMaxAmmo, kr1BAmmo + 1);
+            if (kr1BAmmo < kr1BMaxAmmo && kr1BReloadTimer <= 0.0)
+                kr1BReloadTimer = 8.0;
+            result = "Kr-1B Bomb Bay upgraded to Lv. " +
+                std::to_string(kr1BBombBayUpgradeLevel) + " (+" +
+                std::to_string(kr1BMaxAmmo) + " total slots)";
+            break;
+        case 13:
             kr1EAmmo = kr1EMaxAmmo;
             kr1BAmmo = kr1BMaxAmmo;
             kr1EReloadTimer = 0.0;
             kr1BReloadTimer = 0.0;
-            result = "Missile bay expanded and both missile types fully resupplied";
+            result = "Missile Restock complete: both bays at full capacity";
             break;
         default:
             result = "Purchase unavailable";
