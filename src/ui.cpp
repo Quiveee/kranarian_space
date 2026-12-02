@@ -1976,7 +1976,8 @@ void DrawUpgradeShop(SDL_Renderer* renderer, TTF_Font* font, int width, int heig
             std::to_string(static_cast<int>(shipMaxShield))
         : "SHIELD OFF";
     DrawMenuTextLeft(renderer, font, boostStatus + "  |  " + shieldStatus,
-                     panel.x + panel.w - 258, panel.y + 47,
+                     panel.w < 700 ? panel.x + 20 : panel.x + panel.w - 258,
+                     panel.w < 700 ? panel.y + 70 : panel.y + 47,
                      {150, 222, 196, 255});
     DrawSmallButton(renderer, font, UpgradeShopCloseRect(panel), "X");
 
@@ -1992,7 +1993,8 @@ void DrawUpgradeShop(SDL_Renderer* renderer, TTF_Font* font, int width, int heig
         SDL_SetRenderDrawColor(renderer, selected ? 128 : 70,
                                selected ? 208 : 132, selected ? 255 : 182, 255);
         SDL_RenderDrawRect(renderer, &rect);
-        DrawMenuText(renderer, font, UpgradeCategoryLabel(tab, compactTabs),
+        DrawMenuText(renderer, font,
+                     FitTail(font, UpgradeCategoryLabel(tab, compactTabs), rect.w - 8),
                      rect.x + rect.w / 2, rect.y + 8,
                      selected ? SDL_Color{240, 249, 255, 255}
                               : SDL_Color{174, 199, 220, 255});
@@ -2361,7 +2363,7 @@ bool HandleMenuClick(int x,int y,int width,int height) {
             const SDL_Rect cursorRect={cx-150,cy+103,300,34};
             if (InRect(godRect,x,y)) {
                 advancedSettings.sandboxGodMode=!advancedSettings.sandboxGodMode;
-                if (advancedSettings.sandboxGodMode) shipHealth=3;
+                if (advancedSettings.sandboxGodMode) shipHealth=shipMaxHealth;
                 SaveAdvancedSettings();
                 return true;
             }
