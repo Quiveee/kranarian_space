@@ -577,18 +577,27 @@ void DrawActiveRadarWorld(SDL_Renderer* renderer, int width, int height) {
     if (radarLockedType != RadarTargetType::None) {
         const WorldPoint target = RadarLockedTargetPosition();
         const Point center = WorldToScreenPoint(target, width, height);
-        const int r = 13;
-        const Point diamond[4] = {
-            {center.x, center.y - r}, {center.x + r, center.y},
-            {center.x, center.y + r}, {center.x - r, center.y}
-        };
         const SDL_Color lockColor = radarLockedType == RadarTargetType::EnemyShip
             ? SDL_Color{88, 255, 157, 245}
             : SDL_Color{255, 190, 76, 245};
-        SDL_SetRenderDrawColor(renderer, lockColor.r, lockColor.g, lockColor.b, 220);
-        for (int i = 0; i < 4; ++i)
-            SDL_RenderDrawLine(renderer, diamond[i].x, diamond[i].y,
-                               diamond[(i + 1) % 4].x, diamond[(i + 1) % 4].y);
+        const auto drawDiamond = [&](int radius, Uint8 alpha) {
+            const Point diamond[4] = {
+                {center.x, center.y - radius}, {center.x + radius, center.y},
+                {center.x, center.y + radius}, {center.x - radius, center.y}
+            };
+            SDL_SetRenderDrawColor(renderer, lockColor.r, lockColor.g,
+                                   lockColor.b, alpha);
+            for (int i = 0; i < 4; ++i)
+                SDL_RenderDrawLine(renderer, diamond[i].x, diamond[i].y,
+                                   diamond[(i + 1) % 4].x,
+                                   diamond[(i + 1) % 4].y);
+        };
+        // Additive halo layers make the lock read clearly against bright bodies.
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD);
+        drawDiamond(20, 42);
+        drawDiamond(16, 92);
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        drawDiamond(13, 245);
         SDL_RenderDrawLine(renderer, center.x - 19, center.y,
                            center.x - 11, center.y);
         SDL_RenderDrawLine(renderer, center.x + 11, center.y,
