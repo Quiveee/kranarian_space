@@ -194,7 +194,7 @@ int main(int, char**) {
                     } else if (event.key.keysym.sym == SDLK_c) {
                         cameraPitch = advancedSettings.cameraPitchDefault;
                         cameraShipYawOffset = 0.0;
-                        cameraYaw = cameraFollowShip ? (PI * 0.5 - shipHeading) : 0.5;
+                        cameraYaw = cameraFollowShip ? (-PI * 0.5 - shipHeading) : 0.5;
                         routeStatus = "Camera view recentered";
                     } else if (event.key.keysym.sym == SDLK_b) {
                         ActivateShipBoost();
@@ -283,6 +283,10 @@ int main(int, char**) {
                         focusOffsetY = 0.0;
                         focusOffsetZ = shipPosition.z;
                         isGuidingShip = true;
+                        slowTimeEnabled = true;
+                        cameraFollowShip = true;
+                        cameraShipYawOffset = 0.0;
+                        cameraYaw = -PI * 0.5 - shipHeading;
                         autopilotEnabled = false;
                         orbitingDestination = false;
                         routeWaypoints.clear();
@@ -296,9 +300,7 @@ int main(int, char**) {
                         lastMousePos = mouseScreen;
                         shipTarget = ScreenToWorldPlane(mouseScreen.x, mouseScreen.y,
                                                         renderW, renderH, currentZoom);
-                        routeStatus = slowTimeEnabled
-                            ? "Manual flight: right-drag to steer"
-                            : "Press T to enable slow motion before steering";
+                        routeStatus = "Manual flight engaged: right-drag to steer";
                         if (advancedSettings.customCursorConfined) {
                             SDL_SetWindowMouseGrab(window, SDL_TRUE);
                             SDL_SetWindowGrab(window, SDL_TRUE);
@@ -537,23 +539,46 @@ int main(int, char**) {
                                        simulationDelta * boostMultiplier;
                 if (!orbitingDestination && distance > 0.001) {
                     const double desiredHeading = std::atan2(dz, dx);
-                    const double headingError = std::atan2(
+                    double headingError = std::atan2(
                         std::sin(desiredHeading - shipHeading),
                         std::cos(desiredHeading - shipHeading));
+                    // Exactly-behind targets have two equally short turn directions.
+                    // Keep the choice stable instead of letting floating-point noise
+                    // alternate the sign at +PI/-PI.
+                    if (std::abs(std::abs(headingError) - PI) < 1e-9)
+                        headingError = shipTurnRate < 0.0 ? -PI : PI;
+
                     const double turnMultiplier = advancedSettings.shipTurnRateMultiplier;
                     const double maxTurnRate = SHIP_MAX_TURN_RATE * turnMultiplier;
-                    const double desiredTurnRate = std::max(-maxTurnRate,
-                        std::min(maxTurnRate, headingError * 2.2 * turnMultiplier));
-                    const double maxTurnStep =
-                        SHIP_TURN_ACCELERATION * turnMultiplier * simulationDelta;
-                    shipTurnRate += std::max(-maxTurnStep,
-                        std::min(maxTurnStep, desiredTurnRate - shipTurnRate));
-                    shipTurnRate *= std::exp(-SHIP_TURN_DAMPING * simulationDelta);
-                    shipHeading = std::atan2(
-                        std::sin(shipHeading + shipTurnRate * simulationDelta),
-                        std::cos(shipHeading + shipTurnRate * simulationDelta));
+                    const double absHeadingError = std::abs(headingError);
+                    const double desiredTurnRate = std::copysign(
+                        std::min(maxTurnRate, absHeadingError * 3.0 * turnMultiplier),
+                        headingError);
+                    const double sharpTurnThreshold = PI / 4.0;
 
-                    const double alignment = std::max(0.0, std::cos(headingError));
+                    // Large corrections use the full configured turn rate immediately.
+                    // Inside 45 degrees, ease the rate down so the ship settles cleanly.
+                    if (absHeadingError > sharpTurnThreshold ||
+                        shipTurnRate * desiredTurnRate < 0.0) {
+                        shipTurnRate = desiredTurnRate;
+                    } else {
+                        const double turnResponse = 1.0 - std::exp(-18.0 * simulationDelta);
+                        shipTurnRate += (desiredTurnRate - shipTurnRate) * turnResponse;
+                    }
+
+                    double turnStep = shipTurnRate * simulationDelta;
+                    if (std::abs(turnStep) > absHeadingError) turnStep = headingError;
+                    shipHeading = std::atan2(
+                        std::sin(shipHeading + turnStep),
+                        std::cos(shipHeading + turnStep));
+                    shipTurnRate = simulationDelta > 1e-9
+                        ? turnStep / simulationDelta : 0.0;
+
+                    // Keep a quarter-thrust arc while the nose swings through a
+                    // wide correction; never let cos(angleError) zero the engine
+                    // for targets at 90-180 degrees.
+                    const double alignment = absHeadingError > sharpTurnThreshold
+                        ? 0.25 : std::max(0.25, std::cos(headingError));
                     const double step = std::min(distance, maxStep * alignment);
                     const double moveX = std::cos(shipHeading) * step;
                     const double moveZ = std::sin(shipHeading) * step;
@@ -602,7 +627,8 @@ int main(int, char**) {
                 [](const ArrivalEffect& effect) { return effect.life <= 0.0; }), arrivalEffects.end());
         }
 
-        currentZoom += (targetZoom - currentZoom) * 0.12;
+        const double zoomEase = 1.0 - std::exp(-8.0 * deltaSeconds);
+        currentZoom += (targetZoom - currentZoom) * zoomEase;
         if (gameRunning) {
             const double manualDx = shipTarget.x - shipPosition.x;
             const double manualDz = shipTarget.z - shipPosition.z;
@@ -629,7 +655,7 @@ int main(int, char**) {
             if (cameraFollowShip) {
                 targetX = shipPosition.x;
                 targetZ = shipPosition.z;
-                const double desiredYaw = PI * 0.5 - shipHeading;
+                const double desiredYaw = -PI * 0.5 - shipHeading;
                 cameraYaw = std::fmod(desiredYaw + 2.0 * PI, 2.0 * PI);
                 if (!isDragging)
                     cameraPitch += (advancedSettings.cameraPitchDefault - cameraPitch) *
@@ -652,7 +678,10 @@ int main(int, char**) {
                 targetZ = body.z;
             }
 
-            const double followEase = cameraFollowShip ? 0.24 : 0.15;
+            // Match the previous 60 Hz feel while keeping camera follow stable
+            // across high-refresh and low-refresh displays.
+            const double followEase = 1.0 - std::exp(
+                -(cameraFollowShip ? 16.2 : 9.75) * deltaSeconds);
             focusOffsetX += (targetX - focusOffsetX) * followEase;
             focusOffsetY += (targetY - focusOffsetY) * followEase;
             focusOffsetZ += (targetZ - focusOffsetZ) * followEase;

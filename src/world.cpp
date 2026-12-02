@@ -84,49 +84,63 @@ Point Project3D(double x, double y, double z, double yaw, double pitch,
 
 WorldPoint ScreenToWorldPlane(int screenX, int screenY,
                               int width, int height, double scale) {
+    if (width <= 0 || height <= 0) return shipPosition;
+
     const double dx = static_cast<double>(screenX) - width * 0.5;
     const double dy = static_cast<double>(screenY) - height * 0.5;
-    const double safeScale = std::max(0.001, scale);
+    const double safeScale = std::max(0.05, std::min(8.0, scale));
+    const double depthMultiplier = std::max(0.5,
+        std::min(2.5, advancedSettings.perspectiveDepthMultiplier));
+    const double perspectiveScale = safeScale * depthMultiplier;
+    const double perspectiveK = perspectiveScale / 4000.0;
     const double sinPitch = std::sin(cameraPitch);
     const double cosPitch = std::cos(cameraPitch);
     const double sinYaw = std::sin(cameraYaw);
     const double cosYaw = std::cos(cameraYaw);
 
-    // For a point on the solar-system plane (world Y=0), the camera-space
-    // coordinates are y2=-focusY*cos(pitch)-z1*sin(pitch) and
-    // z2=-focusY*sin(pitch)+z1*cos(pitch). Solve the second screen equation
-    // numerically, then invert yaw. Including focusOffsetY matters after the
-    // player has moved the camera vertically through the active view.
+    // Invert the exact Y=0 plane projection analytically. The previous Newton
+    // iteration could step across the perspective near plane, where
+    // PerspectiveFactor() returns zero, and then divide by zero while solving X.
+    const double numerator = -safeScale * focusOffsetY * cosPitch -
+        dy * (1.0 + perspectiveK * focusOffsetY * sinPitch);
+    const double denominator = safeScale * sinPitch -
+        dy * perspectiveK * cosPitch;
+
     const double shipRelX = shipPosition.x - focusOffsetX;
     const double shipRelZ = shipPosition.z - focusOffsetZ;
     const double shipCameraZ = shipRelX * sinYaw + shipRelZ * cosYaw;
-    double cameraZ = shipCameraZ;
+    double cameraZ;
+    if (std::abs(denominator) > 1e-8) {
+        cameraZ = numerator / denominator;
+    } else {
+        // The view ray is almost parallel to the plane. Choose a bounded point
+        // on the same side as the requested screen half instead of amplifying
+        // numerical noise into an enormous, sign-flipped world coordinate.
+        cameraZ = shipCameraZ + (dy >= 0.0 ? 220.0 : -220.0);
+    }
+    if (!std::isfinite(cameraZ))
+        cameraZ = shipCameraZ + (dy >= 0.0 ? 220.0 : -220.0);
 
-    if (std::abs(sinPitch) > 0.035) {
-        for (int iteration = 0; iteration < 24; ++iteration) {
-            const double depth = -focusOffsetY * sinPitch + cameraZ * cosPitch;
-            const double perspective = PerspectiveFactor(depth);
-            const double projectedY = (-focusOffsetY * cosPitch - cameraZ * sinPitch) *
-                                      safeScale * perspective;
-            const double error = projectedY - dy;
-            if (std::abs(error) < 0.025) break;
-            const double epsilon = 0.25;
-            const auto projectY = [&](double z1) {
-                const double sampleDepth = -focusOffsetY * sinPitch + z1 * cosPitch;
-                return (-focusOffsetY * cosPitch - z1 * sinPitch) * safeScale *
-                       PerspectiveFactor(sampleDepth);
-            };
-            const double derivative = (projectY(cameraZ + epsilon) -
-                                       projectY(cameraZ - epsilon)) / (2.0 * epsilon);
-            if (std::abs(derivative) < 1e-7) break;
-            cameraZ -= error / derivative;
-            cameraZ = std::max(-1800.0, std::min(1800.0, cameraZ));
-        }
+    // Keep the intersection in front of the near-plane cutoff used by
+    // ProjectWorld3DPrecise/PerspectiveFactor, with a little numeric headroom.
+    const double maximumCameraDepth = (1.0 - 0.10) * 4000.0 / perspectiveScale;
+    const double maximumCameraZ = std::min(1800.0,
+        (maximumCameraDepth + focusOffsetY * sinPitch) / cosPitch);
+    cameraZ = std::max(-1800.0, std::min(maximumCameraZ, cameraZ));
+
+    // In the rear chase view, the lower half of the screen represents ground
+    // behind the ship. Preserve that branch even if a very low camera pitch
+    // makes the analytic intersection nearly parallel to the plane.
+    if (cameraFollowShip && screenY >= height / 2) {
+        cameraZ = std::max(cameraZ, shipCameraZ + 4.0);
+        cameraZ = std::min(cameraZ, maximumCameraZ);
     }
 
     const double depth = -focusOffsetY * sinPitch + cameraZ * cosPitch;
-    const double perspective = PerspectiveFactor(depth);
+    const double perspectiveDenominator = 1.0 - depth * perspectiveK;
+    const double perspective = 1.0 / std::max(0.10, perspectiveDenominator);
     const double cameraX = dx / (safeScale * perspective);
+
     // Inverse yaw rotation: camera=(x*cos-z*sin, x*sin+z*cos).
     const double worldRelativeX = cameraX * cosYaw + cameraZ * sinYaw;
     const double worldRelativeZ = -cameraX * sinYaw + cameraZ * cosYaw;
@@ -135,7 +149,6 @@ WorldPoint ScreenToWorldPlane(int screenX, int screenY,
         std::max(-1100.0, std::min(1100.0, worldRelativeZ + focusOffsetZ))
     };
 }
-
 WorldPoint PlanetWorldPosition(int index) {
     return {planets[index].orbitRadius * std::cos(planets[index].angle),
             planets[index].orbitRadius * std::sin(planets[index].angle)};

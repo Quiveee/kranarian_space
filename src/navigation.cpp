@@ -463,9 +463,10 @@ void StartNavigationToDestination(int destinationIndex) {
     }
 
     autopilotEnabled = true;
+    slowTimeEnabled = true;
     isGuidingShip = false;
     routeStatus = std::string("Safe route to ") + DestinationName(destinationIndex) +
-                  " plotted - press T to fly";
+                  " plotted - automatic flight engaged";
 }
 
 void RequestAutopilot() {

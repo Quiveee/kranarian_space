@@ -2,6 +2,7 @@
 #include "solar_system/pathfinding.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace solar {
@@ -97,11 +98,18 @@ void DrawFilledQuad(SDL_Renderer* renderer, const Point corners[4], SDL_Color co
     }
 }
 
+namespace {
+bool IsSafeScreenProjection(const ProjectedPoint& projected) {
+    const double limit = static_cast<double>(std::numeric_limits<int>::max()) * 0.25;
+    return std::isfinite(projected.x) && std::isfinite(projected.y) &&
+           std::abs(projected.x) <= limit && std::abs(projected.y) <= limit;
+}
+} // namespace
+
 Point WorldToScreenPoint(const WorldPoint& world, int width, int height) {
     const ProjectedPoint projected = ProjectWorldPrecise(
         world.x, world.z, cameraYaw, cameraPitch, width / 2, height / 2, currentZoom);
-    if (!std::isfinite(projected.x) || !std::isfinite(projected.y))
-        return {-10000, -10000};
+    if (!IsSafeScreenProjection(projected)) return {-10000, -10000};
     return {static_cast<int>(std::lround(projected.x)),
             static_cast<int>(std::lround(projected.y))};
 }
@@ -109,8 +117,7 @@ Point WorldToScreenPoint(const WorldPoint& world, int width, int height) {
 Point World3ToScreenPoint(const WorldPoint3& world, int width, int height) {
     const ProjectedPoint projected = ProjectWorld3DPrecise(
         world, cameraYaw, cameraPitch, width / 2, height / 2, currentZoom);
-    if (!std::isfinite(projected.x) || !std::isfinite(projected.y))
-        return {-10000, -10000};
+    if (!IsSafeScreenProjection(projected)) return {-10000, -10000};
     return {static_cast<int>(std::lround(projected.x)),
             static_cast<int>(std::lround(projected.y))};
 }
@@ -211,7 +218,7 @@ void DrawSpaceship(SDL_Renderer* renderer, SDL_Texture* glowTexture,
     const ProjectedPoint shipProjected = ProjectWorldPrecise(
         shipPosition.x, shipPosition.z, cameraYaw, cameraPitch,
         width / 2, height / 2, currentZoom);
-    if (!std::isfinite(shipProjected.x) || !std::isfinite(shipProjected.y)) return;
+    if (!IsSafeScreenProjection(shipProjected)) return;
     const int centerX = static_cast<int>(std::lround(shipProjected.x));
     const int centerY = static_cast<int>(std::lround(shipProjected.y));
     const double perspective = PerspectiveFactor(shipProjected.depth);
