@@ -157,7 +157,8 @@ int main(int, char**) {
                         }
                         break;
                     }
-                    if (event.key.keysym.sym == SDLK_g) {
+                    if (event.key.keysym.sym == SDLK_g &&
+                        screenState != ScreenState::Settings && screenState != ScreenState::Mods) {
                         ToggleSystemOverlay();
                         if (cameraRelativeMode) {
                             SDL_SetRelativeMouseMode(SDL_FALSE);
