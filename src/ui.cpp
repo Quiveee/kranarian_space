@@ -1155,7 +1155,7 @@ SDL_Rect UpgradeShopBuyRect(int cx, int cy, int index) {
     return {cx + 245, cy - 115 + index * 88, 112, 34};
 }
 int UpgradeCost(int index, int level) {
-    const int baseCost[3] = {25, 30, 25};
+    const int baseCost[3] = {2, 3, 2};
     const int nextLevel = level + 1;
     return baseCost[index] * nextLevel * nextLevel;
 }
