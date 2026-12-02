@@ -46,7 +46,7 @@ int main(int, char**) {
     InitializeModManager();
     RenderAssets renderAssets;
     InitializeRenderAssets(renderer, renderAssets);
-    std::vector<double> meteorHitCooldowns(renderAssets.meteors.size(), 0.0);
+    double meteorImpactCooldown = 0.0;
     InitializeSystemGenerator(renderAssets);
     InitializeEnemyShips();
     InitializeAudio(); // Optional external files; procedural synth cues fill any missing assets.
@@ -505,14 +505,12 @@ int main(int, char**) {
         const double simulationDelta = deltaSeconds * timeScale;
         if (gameRunning) {
             sunRotationAngle = std::fmod(sunRotationAngle + 0.035 * simulationDelta, 2.0 * PI);
-            for (std::size_t i = 0; i < renderAssets.meteors.size(); ++i) {
-                Meteor& meteor = renderAssets.meteors[i];
+            meteorImpactCooldown =
+                std::max(0.0, meteorImpactCooldown - deltaSeconds);
+            for (Meteor& meteor : renderAssets.meteors) {
                 meteor.angle += meteor.orbitSpeed * simulationDelta;
                 meteor.spin += (0.05 + meteor.orbitSpeed) * simulationDelta;
-
-                meteorHitCooldowns[i] =
-                    std::max(0.0, meteorHitCooldowns[i] - deltaSeconds);
-                if (shipHealth <= 0 || meteorHitCooldowns[i] > 0.0) continue;
+                if (shipHealth <= 0 || meteorImpactCooldown > 0.0) continue;
 
                 const double meteorX = meteor.radius * std::cos(meteor.angle);
                 const double meteorZ = meteor.radius * std::sin(meteor.angle);
@@ -532,7 +530,7 @@ int main(int, char**) {
                             : "Meteor strike destroyed the ship - press R";
                     SpawnCollisionBurst(shipPosition.x, shipPosition.z);
                     PlaySound(SoundEffect::Impact);
-                    meteorHitCooldowns[i] = 2.0;
+                    meteorImpactCooldown = 2.0;
                     if (shipHealth <= 0) {
                         autopilotEnabled = false;
                         orbitingDestination = false;
