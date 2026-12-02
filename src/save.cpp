@@ -26,7 +26,7 @@ std::string DisplaySettingsPath() {
 
 void ResetWorldForFreshSession() {
     // Progress is kept by SaveGame/LoadGame; transient simulation state is rebuilt.
-    slowTimeEnabled = false;
+    fastForwardOrbits = false;
     orbitMotionEnabled = true;
     cameraFollowShip = false;
     cameraShipYawOffset = 0.0;
@@ -149,7 +149,7 @@ bool LoadGame() {
     shieldRegenDelaySeconds = version >= 3 ? std::max(0.0, std::min(3.0, loadedShieldDelay)) : 0.0;
     warpCellTime = version >= 3 ? std::max(0.0, std::min(15.0, loadedWarpTime)) : 0.0;
     warpCellPendingActivation = version >= 3 && loadedPendingWarp != 0;
-    if (warpCellTime > 0.0) slowTimeEnabled = true;
+    // Warp Cells now affect thrust only; orbital and flight clocks are decoupled.
     routeStatus = "Progress loaded. Ship returned to its starting point";
     return true;
 }
