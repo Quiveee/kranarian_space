@@ -34,7 +34,7 @@ void ResetWorldForFreshSession() {
     focusedPlanet = -1;
     currentZoom = targetZoom = 0.82;
     cameraYaw = 0.5;
-    cameraPitch = 0.4;
+    cameraPitch = advancedSettings.cameraPitchDefault;
     focusOffsetX = focusOffsetY = focusOffsetZ = 0.0;
     sunRotationAngle = 0.0;
 

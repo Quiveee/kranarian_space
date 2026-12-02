@@ -164,7 +164,9 @@ int main(int, char**) {
                         break;
                     }
                     if (event.key.keysym.sym == SDLK_g &&
-                        screenState != ScreenState::Settings && screenState != ScreenState::Mods) {
+                        screenState != ScreenState::Settings &&
+                        screenState != ScreenState::AdvancedSettings &&
+                        screenState != ScreenState::Mods) {
                         ToggleSystemOverlay();
                         if (cameraRelativeMode) {
                             SDL_SetRelativeMouseMode(SDL_FALSE);
@@ -252,7 +254,7 @@ int main(int, char**) {
                             int overlayW = 1, overlayH = 1;
                             SDL_GetRendererOutputSize(renderer, &overlayW, &overlayH);
                             BeginGalaxyPointer(overlayMouse.x, overlayMouse.y, overlayW, overlayH);
-                            SDL_CaptureMouse(SDL_TRUE);
+                            if (advancedSettings.customCursorConfined) SDL_CaptureMouse(SDL_TRUE);
                         }
                         break;
                     }
@@ -270,7 +272,7 @@ int main(int, char**) {
                             mouseDownPos = mouse;
                             lastMousePos = mouseDownPos;
                             cameraRelativeMode = false;
-                            SDL_CaptureMouse(SDL_TRUE);
+                            if (advancedSettings.customCursorConfined) SDL_CaptureMouse(SDL_TRUE);
                         }
                     } else if (event.button.button == SDL_BUTTON_RIGHT &&
                                screenState == ScreenState::Playing) {
@@ -297,9 +299,12 @@ int main(int, char**) {
                         routeStatus = slowTimeEnabled
                             ? "Manual flight: right-drag to steer"
                             : "Press T to enable slow motion before steering";
-                        SDL_SetWindowGrab(window, SDL_TRUE);
-                        steeringWindowGrab = true;
-                        SDL_CaptureMouse(SDL_TRUE);
+                        if (advancedSettings.customCursorConfined) {
+                            SDL_SetWindowMouseGrab(window, SDL_TRUE);
+                            SDL_SetWindowGrab(window, SDL_TRUE);
+                            steeringWindowGrab = true;
+                            SDL_CaptureMouse(SDL_TRUE);
+                        }
                     }
                     break;
 
@@ -613,7 +618,7 @@ int main(int, char**) {
 
             if (shouldFollowShip && !cameraFollowShip) {
                 // Enter travel mode from a clean rear chase-camera alignment.
-                // Left-drag can then add a temporary relative orbit offset.
+                // Keep the camera aligned behind the ship throughout travel.
                 cameraShipYawOffset = 0.0;
             }
             cameraFollowShip = shouldFollowShip;
