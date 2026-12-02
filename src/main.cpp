@@ -630,10 +630,7 @@ int main(int, char**) {
                 targetX = shipPosition.x;
                 targetZ = shipPosition.z;
                 const double desiredYaw = PI * 0.5 - shipHeading;
-                double yawDelta = desiredYaw - cameraYaw;
-                while (yawDelta > PI) yawDelta -= 2.0 * PI;
-                while (yawDelta < -PI) yawDelta += 2.0 * PI;
-                cameraYaw += yawDelta * std::min(1.0, deltaSeconds * 4.0);
+                cameraYaw = std::fmod(desiredYaw + 2.0 * PI, 2.0 * PI);
                 if (!isDragging)
                     cameraPitch += (advancedSettings.cameraPitchDefault - cameraPitch) *
                                    std::min(1.0, deltaSeconds * 1.8);

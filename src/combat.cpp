@@ -268,14 +268,19 @@ void UpdateEnemyShips(double realDeltaSeconds, double simulationDelta) {
             const double dz = shipPosition.z - enemy.position.z;
             const double hitRadius = enemy.radius + SHIP_HALF_LENGTH + 2.0;
             if (dx * dx + dz * dz <= hitRadius * hitRadius) {
-                shipHealth = std::max(0, shipHealth - 1);
+                if (advancedSettings.sandboxGodMode) {
+                    shipHealth = 3;
+                    routeStatus = "SANDBOX GOD MODE: ram damage ignored";
+                } else {
+                    shipHealth = std::max(0, shipHealth - 1);
+                    routeStatus = shipHealth > 0
+                        ? "Enemy rammed your ship! Hull integrity reduced"
+                        : "Enemy impact destroyed the ship - press R";
+                }
                 enemy.shipContactCooldown = 2.0;
                 enemy.hasDetectedPlayer = false;
                 enemy.heading = std::atan2(-dz, -dx);
                 SpawnCollisionBurst(shipPosition.x, shipPosition.z);
-                routeStatus = shipHealth > 0
-                    ? "Enemy rammed your ship! Hull integrity reduced"
-                    : "Enemy impact destroyed the ship - press R";
                 if (shipHealth <= 0) autopilotEnabled = false;
             }
         }
@@ -330,11 +335,16 @@ void UpdateProjectiles(double realDeltaSeconds, double simulationDelta) {
         const double hitRadius = SHIP_HALF_LENGTH + 2.4;
         if (dx * dx + dz * dz <= hitRadius * hitRadius) {
             projectile.life = 0.0;
-            shipHealth = std::max(0, shipHealth - 1);
+            if (advancedSettings.sandboxGodMode) {
+                shipHealth = 3;
+                routeStatus = "SANDBOX GOD MODE: laser damage ignored";
+            } else {
+                shipHealth = std::max(0, shipHealth - 1);
+                routeStatus = shipHealth > 0
+                    ? "Enemy laser hit! Hull integrity reduced"
+                    : "Enemy laser destroyed the ship - press R";
+            }
             SpawnCollisionBurst(shipPosition.x, shipPosition.z);
-            routeStatus = shipHealth > 0
-                ? "Enemy laser hit! Hull integrity reduced"
-                : "Enemy laser destroyed the ship - press R";
             if (shipHealth <= 0) {
                 autopilotEnabled = false;
                 orbitingDestination = false;
