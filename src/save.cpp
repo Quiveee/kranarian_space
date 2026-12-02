@@ -89,10 +89,10 @@ bool SaveGame() {
     out << vectoredThrusterUpgradeLevel << ' ' << reinforcedHullUpgradeLevel << ' '
         << deflectorShieldUpgradeLevel << ' ' << quantumScannerUpgradeLevel << ' '
         << bountyDiscoveryMagnetUpgradeLevel << '\n';
-    out << missileBayUpgradeLevel << ' ' << kr1EAmmo << ' ' << kr1BAmmo << ' '
-        << kr1EReloadTimer << ' ' << kr1BReloadTimer << '\n';
     out << shipHealth << ' ' << shipShield << ' ' << shieldRegenDelaySeconds << ' '
         << warpCellTime << ' ' << (warpCellPendingActivation ? 1 : 0) << '\n';
+    out << missileBayUpgradeLevel << ' ' << kr1EAmmo << ' ' << kr1BAmmo << ' '
+        << kr1EReloadTimer << ' ' << kr1BReloadTimer << '\n';
     for (int i = 0; i < DISCOVERY_COUNT; ++i) out << (rewardClaimed[i] ? '1' : '0');
     out << '\n' << journalEntries.size() << '\n';
     for (const std::string& entry : journalEntries) {
@@ -155,6 +155,7 @@ bool LoadGame() {
     bountyDiscoveryMagnetUpgradeLevel = std::max(0, std::min(5, loadedBountyMagnet));
     missileBayUpgradeLevel = std::max(0, std::min(5, loadedMissileBay));
     ApplyUpgradeDerivedStats();
+    // Version 4 stores missile-bay data after the v3 hull/shield record.
     kr1EAmmo = version >= 4 ? std::max(0, std::min(kr1EMaxAmmo, loadedEAmmo)) : kr1EMaxAmmo;
     kr1BAmmo = version >= 4 ? std::max(0, std::min(kr1BMaxAmmo, loadedBAmmo)) : kr1BMaxAmmo;
     kr1EReloadTimer = version >= 4 ? std::max(0.0, std::min(12.0, loadedEReload)) : 0.0;
