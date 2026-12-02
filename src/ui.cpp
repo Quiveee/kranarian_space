@@ -407,8 +407,34 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
                 SDL_SetTextureColorMod(assets.sunGlowTexture, star.color.r, star.color.g, star.color.b);
                 SDL_SetTextureColorMod(assets.sunTexture, star.color.r, star.color.g, star.color.b);
             }
+            // Procedural solar-plasma corona: the radial texture supplies a
+            // soft bloom while phase-shifted filaments add animated turbulence.
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD);
             DrawTextureCentered(renderer, assets.sunGlowTexture,
-                item.screenPos.x, item.screenPos.y, std::max(1, item.radius * 3));
+                item.screenPos.x, item.screenPos.y, std::max(1, item.radius * 4));
+            for (int filament = 0; filament < 36; ++filament) {
+                const double angle = 2.0 * PI * filament / 36.0;
+                const double turbulence =
+                    0.5 + 0.5 * std::sin(elapsedSeconds * 2.8 +
+                                         filament * 1.71 +
+                                         std::sin(elapsedSeconds * 1.3 + filament) * 1.4);
+                const double innerRadius = item.radius * (0.92 + turbulence * 0.10);
+                const double outerRadius = item.radius * (1.18 + turbulence * 0.42);
+                const int x0 = item.screenPos.x +
+                    static_cast<int>(std::lround(std::cos(angle) * innerRadius));
+                const int y0 = item.screenPos.y +
+                    static_cast<int>(std::lround(std::sin(angle) * innerRadius));
+                const int x1 = item.screenPos.x +
+                    static_cast<int>(std::lround(std::cos(angle) * outerRadius));
+                const int y1 = item.screenPos.y +
+                    static_cast<int>(std::lround(std::sin(angle) * outerRadius));
+                SDL_SetRenderDrawColor(renderer, 255,
+                    static_cast<Uint8>(150 + turbulence * 85.0),
+                    static_cast<Uint8>(75 + turbulence * 105.0),
+                    static_cast<Uint8>(28 + turbulence * 68.0));
+                SDL_RenderDrawLine(renderer, x0, y0, x1, y1);
+            }
+            SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
             DrawTexturedSphere(renderer, assets.sunTexture,
                                {star.position.x, 0.0, star.position.z},
                                star.radius, sunRotationAngle,
