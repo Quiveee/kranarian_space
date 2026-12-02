@@ -911,12 +911,14 @@ int activeAdvancedSlider = -1;
 int advancedSettingsPage = 0;
 int activeAdvancedNumericField = -1;
 std::string advancedNumericBuffer;
+bool advancedNumericInvalid = false;
 ScreenState settingsReturnScreen = ScreenState::MainMenu;
 
 void CancelAdvancedNumericEdit() {
     if (activeAdvancedNumericField < 0) return;
     activeAdvancedNumericField = -1;
     advancedNumericBuffer.clear();
+    advancedNumericInvalid = false;
     SDL_StopTextInput();
 }
 
@@ -925,7 +927,7 @@ bool CommitAdvancedNumericEdit() {
     const int field = activeAdvancedNumericField;
     char* end = nullptr;
     const double value = std::strtod(advancedNumericBuffer.c_str(), &end);
-    if (!advancedNumericBuffer.empty() && end != nullptr &&
+    if (!advancedNumericInvalid && !advancedNumericBuffer.empty() && end != nullptr &&
         end == advancedNumericBuffer.c_str() + advancedNumericBuffer.size() &&
         std::isfinite(value) && value >= 0.0) {
         SetAdvancedSliderValue(field, value);
@@ -939,6 +941,7 @@ void BeginAdvancedNumericEdit(int field) {
     CommitAdvancedNumericEdit();
     activeAdvancedNumericField = field;
     advancedNumericBuffer.clear();
+    advancedNumericInvalid = false;
     SDL_StartTextInput();
 }
 
@@ -2405,6 +2408,10 @@ bool HandleAdvancedSettingsTextInput(const char* utf8Text) {
     for (const unsigned char* p =
              reinterpret_cast<const unsigned char*>(utf8Text); *p != 0; ++p) {
         const char c = static_cast<char>(*p);
+        if (c == '-') {
+            advancedNumericInvalid = true;
+            continue;
+        }
         if (c >= '0' && c <= '9' && advancedNumericBuffer.size() < 16) {
             advancedNumericBuffer.push_back(c);
         } else if (c == '.' &&
