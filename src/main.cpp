@@ -116,6 +116,16 @@ int main(int, char**) {
                     if (HandleSystemKeyDown(event.key.keysym.sym, event.key.keysym.mod,
                                             event.key.repeat != 0)) break;
                     if (event.key.repeat != 0) break;
+                    if (IsUpgradeShopOpen()) {
+                        if (event.key.keysym.sym == SDLK_ESCAPE ||
+                            event.key.keysym.sym == SDLK_u) ToggleUpgradeShop();
+                        break;
+                    }
+                    if (event.key.keysym.sym == SDLK_u &&
+                        screenState == ScreenState::Playing && !IsSystemOverlayOpen()) {
+                        ToggleUpgradeShop();
+                        break;
+                    }
                     if (event.key.keysym.sym == SDLK_ESCAPE) {
                         if (cameraRelativeMode) {
                             SDL_SetRelativeMouseMode(SDL_FALSE);
@@ -216,6 +226,17 @@ int main(int, char**) {
                 }
 
                 case SDL_MOUSEBUTTONDOWN:
+                    if (IsUpgradeShopOpen()) {
+                        if (event.button.button == SDL_BUTTON_LEFT) {
+                            Point shopMouse;
+                            ConvertWindowToRenderCoordinates(window, renderer,
+                                event.button.x, event.button.y, shopMouse.x, shopMouse.y);
+                            int shopW = 1, shopH = 1;
+                            SDL_GetRendererOutputSize(renderer, &shopW, &shopH);
+                            HandleUpgradeShopClick(shopMouse.x, shopMouse.y, shopW, shopH);
+                        }
+                        break;
+                    }
                     if (IsSystemOverlayOpen()) {
                         if (event.button.button == SDL_BUTTON_LEFT) {
                             Point overlayMouse;
@@ -333,7 +354,8 @@ int main(int, char**) {
                                 const int clickY = mouseDownPos.y;
                                 int renderW = 1, renderH = 1;
                                 SDL_GetRendererOutputSize(renderer, &renderW, &renderH);
-                                if (!HandleGalaxyHudClick(clickX, clickY, renderW, renderH))
+                                if (!HandleUpgradeHudClick(clickX, clickY, renderW, renderH) &&
+                                    !HandleGalaxyHudClick(clickX, clickY, renderW, renderH))
                                     HandleClick(clickX, clickY, renderW, renderH);
                             }
                         } else if (cameraRelativeMode) {
@@ -429,7 +451,8 @@ int main(int, char**) {
                 const double dz = shipTarget.z - shipPosition.z;
                 const double distance = std::sqrt(dx * dx + dz * dz);
                 const double boostMultiplier = shipBoostTime > 0.0 ? SHIP_BOOST_MULTIPLIER : 1.0;
-                const double maxStep = SHIP_MOVE_SPEED * simulationDelta * boostMultiplier;
+                const double maxStep = SHIP_MOVE_SPEED * engineSpeedMultiplier *
+                                       simulationDelta * boostMultiplier;
                 if (!orbitingDestination && distance > 0.001) {
                     const WorldPoint positionBeforeMove = shipPosition;
                     const double step = std::min(distance, maxStep);
@@ -552,6 +575,7 @@ int main(int, char**) {
                 renderAssets, shipTrail, width, height, elapsedSeconds);
             DrawGameMenu(renderer, font, width, height);
             DrawSystemOverlay(renderer, font, width, height);
+            DrawUpgradeShop(renderer, font, width, height);
             SDL_RenderPresent(renderer);
         }
     }

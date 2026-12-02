@@ -119,11 +119,11 @@ void FirePlayerWeapon() {
                            shipPosition.z + direction.z * (SHIP_HALF_LENGTH + 2.0)};
     projectile.velocity = {direction.x * LASER_PROJECTILE_SPEED,
                            direction.z * LASER_PROJECTILE_SPEED};
-    projectile.life = LASER_PROJECTILE_LIFETIME;
+    projectile.life = laserProjectileLifetime;
     projectile.maxLife = projectile.life;
     projectile.color = {70, 190, 255, 255};
     playerProjectiles.push_back(projectile);
-    weaponCooldown = 0.28;
+    weaponCooldown = 0.28 / weaponFireRateMultiplier;
 }
 
 void UpdateEnemyShips(double realDeltaSeconds, double simulationDelta) {
@@ -191,7 +191,7 @@ void UpdateEnemyShips(double realDeltaSeconds, double simulationDelta) {
                                        enemy.position.z + dirZ * (enemy.radius + 1.0)};
                 projectile.velocity = {dirX * LASER_PROJECTILE_SPEED,
                                        dirZ * LASER_PROJECTILE_SPEED};
-                projectile.life = LASER_PROJECTILE_LIFETIME;
+                projectile.life = laserProjectileLifetime;
                 projectile.maxLife = projectile.life;
                 projectile.color = {255, 92, 82, 255};
                 enemyProjectiles.push_back(projectile);

@@ -38,5 +38,10 @@ void HandleSystemTextInput(const char* utf8Text);
 void DrawSystemOverlay(SDL_Renderer* renderer, TTF_Font* font, int width, int height);
 bool HandleSystemOverlayClick(int x, int y, int width, int height);
 bool HandleGalaxyHudClick(int x, int y, int width, int height);
+void ToggleUpgradeShop();
+bool IsUpgradeShopOpen();
+void DrawUpgradeShop(SDL_Renderer* renderer, TTF_Font* font, int width, int height);
+bool HandleUpgradeShopClick(int x, int y, int width, int height);
+bool HandleUpgradeHudClick(int x, int y, int width, int height);
 }
 #endif

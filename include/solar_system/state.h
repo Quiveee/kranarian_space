@@ -65,6 +65,12 @@ extern std::vector<EnemyShip> enemyShips;
 extern std::vector<Projectile> playerProjectiles;
 extern std::vector<Projectile> enemyProjectiles;
 extern double weaponCooldown;
+extern int engineUpgradeLevel;
+extern int weaponUpgradeLevel;
+extern int laserUpgradeLevel;
+extern double engineSpeedMultiplier;
+extern double weaponFireRateMultiplier;
+extern double laserProjectileLifetime;
 extern std::uint32_t particleRandomState;
 // Active-system tables (see system_generator.h). Defaults reproduce classic Sol.
 extern int activePlanetCount;

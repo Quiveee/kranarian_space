@@ -17,7 +17,12 @@ namespace {
     TextCache systemTagCache;
     TextCache starBNameCache;
     TextCache galaxyHudCache;
+    TextCache upgradeHudCache;
+    TextCache discoveryBadgeCache;
     SDL_Rect galaxyHudButtonRect = {-10000, -10000, 0, 0};
+    SDL_Rect upgradeHudButtonRect = {-10000, -10000, 0, 0};
+    bool upgradeShopOpen = false;
+    std::string upgradeShopStatus;
     int menuMouseX = -1;
     int menuMouseY = -1;
 }
@@ -81,9 +86,13 @@ void UpdatePlanetScreenPositions(int width, int height) {
     const int centerY = height / 2;
     for (int i = 0; i < activePlanetCount; ++i) {
         const WorldPoint body = PlanetWorldPosition(i);
-        double depth = 0.0;
-        const Point point = Project3D(body.x, 0.0, body.z, cameraYaw, cameraPitch,
-                                      centerX, centerY, currentZoom, depth);
+        const ProjectedPoint projection = ProjectWorldPrecise(
+            body.x, body.z, cameraYaw, cameraPitch, centerX, centerY, currentZoom);
+        const double depth = projection.depth;
+        const Point point = {
+            static_cast<int>(std::lround(projection.x)),
+            static_cast<int>(std::lround(projection.y))
+        };
         const int baseRadius = static_cast<int>(planets[i].baseSize * currentZoom *
                                                 PerspectiveFactor(depth));
         planets[i].lastScreenPos = point;
@@ -249,10 +258,14 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
     // Stars: one central star, or two orbiting a barycenter at the origin.
     for (int s = 0; s < currentSystem.starCount; ++s) {
         const StarBody& star = currentSystem.stars[s];
-        double starDepth = 0.0;
-        const Point starScreen = Project3D(star.position.x, 0.0, star.position.z,
-                                           cameraYaw, cameraPitch,
-                                           centerX, centerY, currentZoom, starDepth);
+        const ProjectedPoint starProjection = ProjectWorldPrecise(
+            star.position.x, star.position.z, cameraYaw, cameraPitch,
+            centerX, centerY, currentZoom);
+        const double starDepth = starProjection.depth;
+        const Point starScreen = {
+            static_cast<int>(std::lround(starProjection.x)),
+            static_cast<int>(std::lround(starProjection.y))
+        };
         const int starRadius = static_cast<int>(star.radius * currentZoom *
                                                 PerspectiveFactor(starDepth));
         renderList.push_back({s == 0 ? -1 : -3, starDepth, starScreen, starRadius,
@@ -278,9 +291,13 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
             (orbitingDestination && routePlanetIndex == parent);
         if (!visible) continue;
         const WorldPoint moon = MoonWorldPosition(i);
-        double depth = 0.0;
-        const Point point = Project3D(moon.x, 0.0, moon.z, cameraYaw, cameraPitch,
-                                      centerX, centerY, currentZoom, depth);
+        const ProjectedPoint projection = ProjectWorldPrecise(
+            moon.x, moon.z, cameraYaw, cameraPitch, centerX, centerY, currentZoom);
+        const double depth = projection.depth;
+        const Point point = {
+            static_cast<int>(std::lround(projection.x)),
+            static_cast<int>(std::lround(projection.y))
+        };
         const int radius = std::max(2, static_cast<int>(moons[i].baseSize * currentZoom *
             PerspectiveFactor(depth)));
         moons[i].lastScreenPos = point;
@@ -474,6 +491,49 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
     DrawWorldParticles(renderer, collisionParticles, width, height);
     DrawWorldArrivalEffects(renderer, arrivalEffects, width, height);
 
+    const auto drawDiscoveryBadge = [&](int x, int y) {
+        DrawFilledCircle(renderer, x, y, 9, {255, 145, 55, 245});
+        DrawCircleOutline(renderer, x, y, 9, {255, 224, 170, 255}, 32);
+        DrawTextCached(renderer, font, discoveryBadgeCache, "!",
+                       {25, 25, 35, 255}, x - 2, y - 8);
+    };
+    if (!rewardClaimed[0]) {
+        for (int s = 0; s < currentSystem.starCount; ++s) {
+            const StarBody& star = currentSystem.stars[s];
+            const ProjectedPoint p = ProjectWorldPrecise(
+                star.position.x, star.position.z, cameraYaw, cameraPitch,
+                centerX, centerY, currentZoom);
+            const int radius = static_cast<int>(star.radius * currentZoom *
+                                                PerspectiveFactor(p.depth));
+            drawDiscoveryBadge(static_cast<int>(std::lround(p.x)),
+                               static_cast<int>(std::lround(p.y)) - radius - 12);
+        }
+    }
+    for (int i = 0; i < activePlanetCount; ++i) {
+        if (rewardClaimed[i + 1]) continue;
+        const WorldPoint body = PlanetWorldPosition(i);
+        const ProjectedPoint p = ProjectWorldPrecise(
+            body.x, body.z, cameraYaw, cameraPitch, centerX, centerY, currentZoom);
+        const int radius = std::max(2, static_cast<int>(planets[i].baseSize *
+            currentZoom * PerspectiveFactor(p.depth)));
+        drawDiscoveryBadge(static_cast<int>(std::lround(p.x)),
+                           static_cast<int>(std::lround(p.y)) - radius - 12);
+    }
+    if (orbitingDestination && routePlanetIndex >= 0 &&
+        routePlanetIndex < activePlanetCount) {
+        for (int i = 0; i < activeMoonCount; ++i) {
+            if (moons[i].parentPlanet != routePlanetIndex ||
+                rewardClaimed[PLANET_COUNT + i + 1]) continue;
+            const WorldPoint body = MoonWorldPosition(i);
+            const ProjectedPoint p = ProjectWorldPrecise(
+                body.x, body.z, cameraYaw, cameraPitch, centerX, centerY, currentZoom);
+            const int radius = std::max(2, static_cast<int>(moons[i].baseSize *
+                currentZoom * PerspectiveFactor(p.depth)));
+            drawDiscoveryBadge(static_cast<int>(std::lround(p.x)),
+                               static_cast<int>(std::lround(p.y)) - radius - 10);
+        }
+    }
+
     const SDL_Color hudColor = {200, 200, 220, 255};
     std::string focusText = "Destination: none - click a planet or the Sun";
     if (routePlanetIndex >= -1 && routePlanetIndex < DESTINATION_COUNT) {
@@ -518,6 +578,28 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         {static_cast<Uint8>(galaxyHovered ? 240 : 200), 225, 255, 255},
         galaxyHudButtonRect.x + galaxyHudButtonRect.w / 2,
         galaxyHudButtonRect.y + 6, true);
+
+    upgradeHudButtonRect = {width - 252, 135, 116, 29};
+    const bool upgradeHovered = menuMouseX >= upgradeHudButtonRect.x &&
+        menuMouseX <= upgradeHudButtonRect.x + upgradeHudButtonRect.w &&
+        menuMouseY >= upgradeHudButtonRect.y &&
+        menuMouseY <= upgradeHudButtonRect.y + upgradeHudButtonRect.h;
+    if (upgradeHovered) {
+        SDL_Rect glow = {upgradeHudButtonRect.x - 3, upgradeHudButtonRect.y - 3,
+                         upgradeHudButtonRect.w + 6, upgradeHudButtonRect.h + 6};
+        SDL_SetRenderDrawColor(renderer, 205, 151, 48, 65);
+        SDL_RenderFillRect(renderer, &glow);
+    }
+    SDL_SetRenderDrawColor(renderer, upgradeHovered ? 94 : 43,
+                           upgradeHovered ? 72 : 39, upgradeHovered ? 27 : 26, 238);
+    SDL_RenderFillRect(renderer, &upgradeHudButtonRect);
+    SDL_SetRenderDrawColor(renderer, upgradeHovered ? 255 : 175,
+                           upgradeHovered ? 211 : 143, upgradeHovered ? 111 : 69, 255);
+    SDL_RenderDrawRect(renderer, &upgradeHudButtonRect);
+    DrawTextCached(renderer, font, upgradeHudCache, "[U] UPGRADES",
+        {static_cast<Uint8>(upgradeHovered ? 255 : 225), 220, 170, 255},
+        upgradeHudButtonRect.x + upgradeHudButtonRect.w / 2,
+        upgradeHudButtonRect.y + 6, true);
 
     // Three simple blocks make the 3-HP hull state visible at a glance.
     for (int i = 0; i < 3; ++i) {
@@ -1065,6 +1147,116 @@ bool HandleGalaxyHudClick(int x, int y, int width, int height) {
     return false;
 }
 
+
+namespace {
+SDL_Rect UpgradeShopPanelRect(int cx, int cy) { return {cx - 390, cy - 220, 780, 440}; }
+SDL_Rect UpgradeShopCloseRect(int cx, int cy) { return {cx + 344, cy - 205, 30, 28}; }
+SDL_Rect UpgradeShopBuyRect(int cx, int cy, int index) {
+    return {cx + 245, cy - 115 + index * 88, 112, 34};
+}
+int UpgradeCost(int index, int level) {
+    const int baseCost[3] = {25, 30, 25};
+    const int nextLevel = level + 1;
+    return baseCost[index] * nextLevel * nextLevel;
+}
+void ApplyUpgradeLevel(int index) {
+    if (index == 0) engineSpeedMultiplier = 1.0 + 0.12 * engineUpgradeLevel;
+    else if (index == 1) weaponFireRateMultiplier = 1.0 + 0.20 * weaponUpgradeLevel;
+    else if (index == 2) laserProjectileLifetime =
+        LASER_PROJECTILE_LIFETIME * (1.0 + 0.25 * laserUpgradeLevel);
+}
+}
+void ToggleUpgradeShop() {
+    if (IsSystemOverlayOpen()) return;
+    if (upgradeShopOpen) { upgradeShopOpen = false; return; }
+    if (screenState != ScreenState::Playing) return;
+    isDragging = false;
+    isGuidingShip = false;
+    SDL_CaptureMouse(SDL_FALSE);
+    upgradeShopStatus.clear();
+    upgradeShopOpen = true;
+}
+bool IsUpgradeShopOpen() { return upgradeShopOpen; }
+void DrawUpgradeShop(SDL_Renderer* renderer, TTF_Font* font, int width, int height) {
+    if (!upgradeShopOpen) return;
+    const int cx = width / 2, cy = height / 2;
+    const SDL_Rect panel = UpgradeShopPanelRect(cx, cy);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 2, 5, 15, 205);
+    SDL_Rect shade = {0, 0, width, height};
+    SDL_RenderFillRect(renderer, &shade);
+    SDL_SetRenderDrawColor(renderer, 7, 17, 36, 252);
+    SDL_RenderFillRect(renderer, &panel);
+    SDL_SetRenderDrawColor(renderer, 95, 165, 219, 255);
+    SDL_RenderDrawRect(renderer, &panel);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+    DrawMenuText(renderer, font, "COIN UPGRADE SHOP", cx, panel.y + 22, {151, 222, 255, 255});
+    DrawMenuText(renderer, font, "COINS AVAILABLE: " + std::to_string(score),
+                 cx, panel.y + 52, {255, 218, 135, 255});
+    DrawSmallButton(renderer, font, UpgradeShopCloseRect(cx, cy), "X");
+    const char* names[3] = {"ENGINE SPEED", "WEAPON FIRE RATE", "LASER LIFETIME / RANGE"};
+    const char* descriptions[3] = {
+        "+12% cruise and boost speed per level",
+        "+20% firing rate per level",
+        "+25% laser lifetime and range per level"
+    };
+    const int levels[3] = {engineUpgradeLevel, weaponUpgradeLevel, laserUpgradeLevel};
+    for (int i = 0; i < 3; ++i) {
+        SDL_Rect card = {cx - 350, cy - 112 + i * 88, 700, 76};
+        const bool hovered = InRect(card, menuMouseX, menuMouseY);
+        SDL_SetRenderDrawColor(renderer, hovered ? 21 : 12, hovered ? 48 : 31,
+                               hovered ? 75 : 52, 250);
+        SDL_RenderFillRect(renderer, &card);
+        SDL_SetRenderDrawColor(renderer, hovered ? 112 : 60, hovered ? 188 : 112,
+                               hovered ? 236 : 165, 255);
+        SDL_RenderDrawRect(renderer, &card);
+        DrawMenuText(renderer, font, names[i], cx - 300, card.y + 8, {220, 237, 252, 255});
+        DrawMenuText(renderer, font, descriptions[i], cx - 300, card.y + 34, {145, 183, 211, 255});
+        const int level = levels[i];
+        DrawMenuText(renderer, font, "Lv " + std::to_string(level) + "/5",
+                     cx + 110, card.y + 8, {255, 220, 150, 255});
+        if (level >= 5) {
+            DrawMenuText(renderer, font, "MAX LEVEL", cx + 300, card.y + 39, {123, 226, 177, 255});
+        } else {
+            DrawMenuText(renderer, font, "Cost: " + std::to_string(UpgradeCost(i, level)),
+                         cx + 180, card.y + 39, {255, 204, 125, 255});
+            DrawSmallButton(renderer, font, UpgradeShopBuyRect(cx, cy, i), "BUY");
+        }
+    }
+    if (!upgradeShopStatus.empty())
+        DrawMenuText(renderer, font, upgradeShopStatus, cx, panel.y + 408, {255, 150, 125, 255});
+    else
+        DrawMenuText(renderer, font, "Press U or ESC to close", cx, panel.y + 408, {132, 166, 196, 255});
+}
+bool HandleUpgradeShopClick(int x, int y, int width, int height) {
+    if (!upgradeShopOpen) return false;
+    const int cx = width / 2, cy = height / 2;
+    if (InRect(UpgradeShopCloseRect(cx, cy), x, y)) {
+        ToggleUpgradeShop();
+        return true;
+    }
+    int* levels[3] = {&engineUpgradeLevel, &weaponUpgradeLevel, &laserUpgradeLevel};
+    for (int i = 0; i < 3; ++i) {
+        if (!InRect(UpgradeShopBuyRect(cx, cy, i), x, y)) continue;
+        if (*levels[i] >= 5) { upgradeShopStatus = "This upgrade is already at maximum level"; return true; }
+        const int cost = UpgradeCost(i, *levels[i]);
+        if (score < cost) { upgradeShopStatus = "Not enough coins"; return true; }
+        score -= cost;
+        ++(*levels[i]);
+        ApplyUpgradeLevel(i);
+        upgradeShopStatus = std::string("Purchased ") +
+            (i == 0 ? "Engine Speed" : (i == 1 ? "Weapon Fire Rate" : "Laser Range"));
+        return true;
+    }
+    return true;
+}
+bool HandleUpgradeHudClick(int x, int y, int width, int height) {
+    (void)height;
+    if (screenState != ScreenState::Playing || upgradeShopOpen) return false;
+    if (InRect(upgradeHudButtonRect, x, y)) { ToggleUpgradeShop(); return true; }
+    return false;
+}
+
 void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height) {
     if (screenState == ScreenState::Playing) return;
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -1260,6 +1452,8 @@ void DestroyMenuCaches() {
     DestroyTextCache(systemTagCache);
     DestroyTextCache(starBNameCache);
     DestroyTextCache(galaxyHudCache);
+    DestroyTextCache(upgradeHudCache);
+    DestroyTextCache(discoveryBadgeCache);
 }
 
 

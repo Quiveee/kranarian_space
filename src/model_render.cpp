@@ -129,7 +129,12 @@ void DrawObjModel(SDL_Renderer* renderer, const ObjModel& model, SDL_Texture* te
             triangle[vertex].position.x = static_cast<float>(projected.x);
             triangle[vertex].position.y = static_cast<float>(projected.y);
             triangle[vertex].color = {tint, tint, tint, 255};
-            triangle[vertex].tex_coord.x = src[vertex]->u;
+            double surfaceU = src[vertex]->u;
+            if (!shipCoordinateSpace && model.sourcePath.find("sphere") != std::string::npos) {
+                surfaceU += (-cameraYaw + rotationY) / (2.0 * PI);
+                surfaceU -= std::floor(surfaceU);
+            }
+            triangle[vertex].tex_coord.x = static_cast<float>(surfaceU);
             triangle[vertex].tex_coord.y = src[vertex]->v;
         }
         if (!std::isfinite(triangle[0].position.x) ||

@@ -386,7 +386,7 @@ SphereVertexData MakeSphereVertex(double latitude, double longitude,
     result.vertex.position.x = static_cast<float>(projected.x);
     result.vertex.position.y = static_cast<float>(projected.y);
     result.vertex.color = {tint, tint, tint, 255};
-    SetSphereSurfaceUV(result.vertex, longitude, latitude);
+    SetSphereSurfaceUV(result.vertex, longitude - cameraYaw + rotationAngle, latitude);
     result.cameraFacing = cameraFacing;
     return result;
 }

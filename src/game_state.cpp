@@ -91,6 +91,12 @@ std::vector<EnemyShip> enemyShips;
 std::vector<Projectile> playerProjectiles;
 std::vector<Projectile> enemyProjectiles;
 double weaponCooldown = 0.0;
+int engineUpgradeLevel = 0;
+int weaponUpgradeLevel = 0;
+int laserUpgradeLevel = 0;
+double engineSpeedMultiplier = 1.0;
+double weaponFireRateMultiplier = 1.0;
+double laserProjectileLifetime = LASER_PROJECTILE_LIFETIME;
 std::uint32_t particleRandomState = 0xA53C91E7u;
 
 } // namespace solar
