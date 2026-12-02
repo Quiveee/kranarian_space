@@ -394,6 +394,12 @@ void UpdateRadarMissilePreview(double realDeltaSeconds) {
         const EnemyShip& enemy = enemyShips[static_cast<std::size_t>(radarLockedIndex)];
         target = enemy.position;
         targetRadius = enemy.radius;
+        const double dx = target.x - shipPosition.x;
+        const double dz = target.z - shipPosition.z;
+        const double distance = std::max(1e-6, std::sqrt(dx * dx + dz * dz));
+        const double stagingDistance = targetRadius + 4.0;
+        staging = {target.x - dx / distance * stagingDistance,
+                   target.z - dz / distance * stagingDistance};
     } else if (radarLockedType == RadarTargetType::Moon) {
         if (radarLockedIndex < 0 || radarLockedIndex >= activeMoonCount) return;
         targetMoonIndex = radarLockedIndex;
@@ -417,10 +423,9 @@ void UpdateRadarMissilePreview(double realDeltaSeconds) {
         return;
 
     radarMissilePreviewPath = SmoothPathForDisplay(route, 1);
-    if (radarLockedType == RadarTargetType::Moon &&
-        !radarMissilePreviewPath.empty()) {
-        // Show the terminal strike only if the entire staging-to-surface leg
-        // remains clear of stars, planets and all non-target moons.
+    if (!radarMissilePreviewPath.empty()) {
+        // Draw the same staged final approach used by the live missile. The
+        // final leg is shown only when every sample clears the other bodies.
         const WorldPoint last = radarMissilePreviewPath.back();
         const double dx = target.x - last.x;
         const double dz = target.z - last.z;
