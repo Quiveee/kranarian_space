@@ -68,6 +68,8 @@ extern double weaponCooldown;
 extern int engineUpgradeLevel;
 extern int weaponUpgradeLevel;
 extern int laserUpgradeLevel;
+extern int targetLockUpgradeLevel;
+extern double enemyAutoLockRange;
 extern double engineSpeedMultiplier;
 extern double weaponFireRateMultiplier;
 extern double laserProjectileLifetime;

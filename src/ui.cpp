@@ -120,28 +120,7 @@ void UpdatePlanetScreenPositions(int width, int height) {
 
 void HandleClick(int clickX, int clickY, int renderWidth, int renderHeight) {
     cameraFollowShip = false;
-    int enemyHit = -1;
-    double enemyBestDepth = -std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i < enemyShips.size(); ++i) {
-        if (!enemyShips[i].active) continue;
-        const int dx = clickX - enemyShips[i].lastScreenPos.x;
-        const int dy = clickY - enemyShips[i].lastScreenPos.y;
-        const int hitRadius = std::max(12, enemyShips[i].lastScreenRadius + 8);
-        if (dx * dx + dy * dy <= hitRadius * hitRadius) {
-            const ProjectedPoint projected = ProjectWorldPrecise(
-                enemyShips[i].position.x, enemyShips[i].position.z,
-                cameraYaw, cameraPitch, renderWidth / 2, renderHeight / 2, currentZoom);
-            if (projected.depth > enemyBestDepth) {
-                enemyBestDepth = projected.depth;
-                enemyHit = static_cast<int>(i);
-            }
-        }
-    }
-    if (enemyHit >= 0) {
-        SelectEnemyTarget(enemyHit);
-        return;
-    }
-    SelectEnemyTarget(-1);
+    SelectEnemyTarget(-1); // Clicks never choose enemies; auto-lock owns enemy targeting.
 
     // Stars: either member of a binary pair selects the central destination (-1).
     bool sunHit = false;
@@ -264,7 +243,7 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
     // Depth-sort the Sun, planets and ship together. The ship can now pass
     // behind a planet instead of behaving like a UI overlay.
     std::vector<RenderItem> renderList;
-    renderList.reserve(PLANET_COUNT + MOON_COUNT + 4 + assets.meteors.size() + enemyShips.size());
+    renderList.reserve(PLANET_COUNT + MOON_COUNT + 436 + assets.meteors.size() + enemyShips.size());
 
     // Stars: one central star, or two orbiting a barycenter at the origin.
     for (int s = 0; s < currentSystem.starCount; ++s) {
@@ -354,13 +333,40 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
             {69, 76, 91, 255}, {123, 133, 151, 255}});
     }
 
+    // Saturn's rings are split into depth-sorted arc segments. This lets
+    // a foreground star/corona correctly cover far-side ring arcs.
+    if (activePlanetCount > 5) {
+        const WorldPoint saturnCenter = PlanetWorldPosition(5);
+        const double ringBands[3][2] = {{20.0, 25.0}, {27.0, 32.0}, {34.0, 40.0}};
+        for (int band = 0; band < 3; ++band) {
+            const double middleRadius = (ringBands[band][0] + ringBands[band][1]) * 0.5;
+            for (int segment = 0; segment < 144; ++segment) {
+                const double angle = 2.0 * PI * (segment + 0.5) / 144.0;
+                const WorldPoint3 sample = {
+                    saturnCenter.x + std::cos(angle) * middleRadius,
+                    1.2 + std::sin(angle) * middleRadius * 0.045,
+                    saturnCenter.z + std::sin(angle) * middleRadius
+                };
+                const ProjectedPoint projected = ProjectWorld3DPrecise(
+                    sample, cameraYaw, cameraPitch, centerX, centerY, currentZoom);
+                renderList.push_back({-3000 - band * 144 - segment, projected.depth,
+                    {static_cast<int>(std::lround(projected.x)),
+                     static_cast<int>(std::lround(projected.y))},
+                    1, {190, 160, 120, 150}, {0, 0, 0, 0}});
+            }
+        }
+    }
+
     std::sort(renderList.begin(), renderList.end(),
               [](const RenderItem& a, const RenderItem& b) {
                   return a.depth < b.depth;
               });
 
     for (const RenderItem& item : renderList) {
-        if (item.id <= -2000) {
+        if (item.id <= -3000 && item.id > -3432) {
+            const int ringIndex = -3000 - item.id;
+            DrawSaturnRingSegment(renderer, ringIndex % 144, ringIndex / 144, width, height);
+        } else if (item.id <= -2000) {
             const size_t enemyIndex = static_cast<size_t>(-2000 - item.id);
             if (enemyIndex < enemyShips.size()) {
                 DrawEnemyShip(renderer, enemyShips[enemyIndex], assets.enemyModel, assets.enemyTexture, width, height);
@@ -439,7 +445,6 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
             const bool focusedOrbit = currentZoom >= 1.7 && focusedPlanet >= 0;
             const bool blurOther = focusedOrbit && item.id != focusedPlanet;
             const int textureSlot = planetTextureSlot[item.id];
-            if (item.id == 5 && textureSlot == 5) DrawSaturnRings(renderer, width, height);
             SDL_Texture* bodyTexture = blurOther
                 ? assets.blurredPlanetTextures[textureSlot] : assets.planetTextures[textureSlot];
             DrawTexturedSphere(renderer, bodyTexture,
@@ -657,10 +662,10 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
     }
 
     DrawTextCached(renderer, font, controlsCache,
-        "Left-drag: Camera | Wheel: Zoom | Click planet/moon/Sun: Navigate | Click enemy: lock | Esc: Menu",
+        "Left-drag: Camera | Wheel: Zoom | Click planet/moon/Sun: Navigate | Auto-lock enemy | hold F: fire | Esc: Menu",
         hudColor, 15, std::max(15, height - 70));
     DrawTextCached(renderer, font, shipControlsCache,
-        "Right-drag: Manual steer | B: Boost | C: Recenter | T: Slow time | J: Journal | G: Systems | R: Repair",
+        "Right-drag: Manual steer | Hold F: Fire | B: Boost | C: Recenter | T: Slow time | J: Journal | G: Galaxy",
         {135, 190, 220, 255}, 15, std::max(15, height - 46));
 
     const std::string boostText = shipBoostTime > 0.0
@@ -848,13 +853,35 @@ struct GalaxyNodePreview {
     std::uint64_t seed;
     std::string name, starType;
     int planetCount;
-    double x, y;
+    double x, y, z;
     int radius;
     SDL_Color color;
 };
+struct GalaxyDustParticle {
+    double x, y, z;
+    float size;
+    SDL_Color color;
+};
+struct GalaxyBackdrop {
+    double x, y, z;
+    double radius;
+    double flatten;
+    double rotation;
+    SDL_Color color;
+};
+struct GalaxyDrawParticle {
+    double depth;
+    int x, y, size;
+    SDL_Color color;
+};
 std::vector<GalaxyNodePreview> galaxySectorNodes;
+std::vector<GalaxyDustParticle> galaxyDustParticles;
+std::vector<GalaxyDrawParticle> galaxyDustRenderBuffer;
+std::vector<std::pair<int,ProjectedPoint> > galaxyNodeRenderBuffer;
+std::vector<GalaxyBackdrop> galaxyBackdropObjects;
 std::uint64_t galaxySectorSalt = 0;
 bool galaxySectorReady = false;
+bool galaxyEnvironmentReady = false;
 enum class GalaxyTransitionState { None, Entering, Leaving };
 GalaxyTransitionState galaxyTransition = GalaxyTransitionState::None;
 double galaxyTransitionElapsed = 0.0;
@@ -864,6 +891,17 @@ int pendingGalaxyNode = -1;
 ScreenState galaxyReturnScreen = ScreenState::MainMenu;
 bool galaxyReturnPaused = true;
 bool galaxyCancelTransition = false;
+double galaxyCameraYaw = -0.38;
+double galaxyCameraPitch = 0.62;
+double galaxyCameraZoom = 1.0;
+double galaxyCameraZoomTarget = 1.0;
+double galaxyYawVelocity = 0.0;
+double galaxyPitchVelocity = 0.0;
+bool galaxyPointerDown = false;
+bool galaxyPointerRotate = false;
+bool galaxyPointerMoved = false;
+int galaxyPointerLastX = 0;
+int galaxyPointerLastY = 0;
 
 SDL_Rect GalaxyRerollRect(int width) { return {width - 166, 24, 138, 30}; }
 SDL_Rect GalaxySolRect() { return {28, 24, 142, 30}; }
@@ -901,16 +939,17 @@ void RebuildGalaxySector() {
         node.color=GalaxyStarColor(generated.info.starType);
         node.radius=3+static_cast<int>((mixed>>17)%3u);
         if(i==0) {
-            node.x=-0.47; node.y=0.17; node.radius=6;
-            node.color={255,239,194,255}; // Sol sits on an outer arm.
+            node.x=-0.52; node.y=0.012; node.z=0.18;
+            node.radius=6; node.color={255,239,194,255}; // Sol on an outer arm.
         } else {
             const int arm=(i-1)%4, lane=(i-1)/4;
-            const double radial=0.12+0.84*(static_cast<double>(lane)/18.0);
-            const double jitter=(static_cast<double>((mixed>>32)&0xffffu)/65535.0-0.5)*0.15;
-            const double angle=arm*(PI*0.5)+radial*4.25+jitter;
+            const double radial=0.10+0.88*(static_cast<double>(lane)/17.0);
+            const double jitter=(static_cast<double>((mixed>>32)&0xffffu)/65535.0-0.5)*0.18;
+            const double angle=arm*(PI*0.5)+std::log(radial/0.10)*0.72+jitter;
             const double radius=radial+(static_cast<double>((mixed>>48)&0xffu)/255.0-0.5)*0.035;
             node.x=std::cos(angle)*radius;
-            node.y=std::sin(angle)*radius*0.72;
+            node.z=std::sin(angle)*radius;
+            node.y=(static_cast<double>((mixed>>12)&0xffu)/255.0-0.5)*0.035;
         }
         galaxySectorNodes.push_back(node);
     }
@@ -932,12 +971,149 @@ void EnsureCurrentSystemNode() {
     node.planetCount=static_cast<int>(generated.planets.size());
     node.color=GalaxyStarColor(generated.info.starType);
     node.radius=7;
-    const double angle=std::fmod(static_cast<double>(currentSystem.seed%1000000u)*
-                                  2.399963229728653,2.0*PI);
-    node.x=std::cos(angle)*0.78;
-    node.y=std::sin(angle)*0.78*0.72;
+    const double angle=std::fmod(static_cast<double>(currentSystem.seed%1000000u)*2.399963229728653,2.0*PI);
+    node.x=std::cos(angle)*0.82;
+    node.y=0.018;
+    node.z=std::sin(angle)*0.82;
     galaxySectorNodes.push_back(node);
     selectedGalaxyNode=static_cast<int>(galaxySectorNodes.size()-1);
+}
+double GalaxyMapRadius(int width,int height) {
+    return std::max(80.0,std::min(width*0.40,(height-170)*0.42));
+}
+ProjectedPoint GalaxyProjectPoint(double x,double y,double z,int width,int height,
+                                  double transitionScale,double progress,bool leaving) {
+    if(leaving&&pendingGalaxyNode>=0&&pendingGalaxyNode<static_cast<int>(galaxySectorNodes.size())) {
+        const GalaxyNodePreview& target=galaxySectorNodes[static_cast<std::size_t>(pendingGalaxyNode)];
+        x-=target.x*progress;
+        y-=target.y*progress;
+        z-=target.z*progress;
+    }
+    const double cyaw=std::cos(galaxyCameraYaw),syaw=std::sin(galaxyCameraYaw);
+    const double x1=x*cyaw-z*syaw;
+    const double z1=x*syaw+z*cyaw;
+    const double cp=std::cos(galaxyCameraPitch),sp=std::sin(galaxyCameraPitch);
+    const double y2=y*cp-z1*sp;
+    const double z2=y*sp+z1*cp;
+    const double cameraDistance=4.2/std::max(0.45,galaxyCameraZoom);
+    const double denominator=std::max(1.2,cameraDistance-z2);
+    const double perspective=cameraDistance/denominator;
+    const double scale=GalaxyMapRadius(width,height)*1.12*transitionScale*perspective;
+    ProjectedPoint p;
+    p.x=width*0.5+x1*scale;
+    p.y=height*0.5-26.0-y2*scale;
+    p.depth=z2;
+    return p;
+}
+Point GalaxyNodeScreenPoint(const GalaxyNodePreview& node,int width,int height,
+                            double scale,double progress,bool leaving) {
+    const ProjectedPoint p=GalaxyProjectPoint(node.x,node.y,node.z,width,height,scale,progress,leaving);
+    return {static_cast<int>(std::lround(p.x)),static_cast<int>(std::lround(p.y))};
+}
+void DrawGalaxyFilledCircle(SDL_Renderer* renderer,int cx,int cy,int radius,SDL_Color color) {
+    if(radius<=0) return;
+    SDL_SetRenderDrawColor(renderer,color.r,color.g,color.b,color.a);
+    for(int y=-radius;y<=radius;++y) {
+        const int x=static_cast<int>(std::sqrt(static_cast<double>(radius*radius-y*y)));
+        SDL_RenderDrawLine(renderer,cx-x,cy+y,cx+x,cy+y);
+    }
+}
+void EnsureGalaxyEnvironment() {
+    if(galaxyEnvironmentReady) return;
+    galaxyDustParticles.clear();
+    galaxyBackdropObjects.clear();
+    galaxyDustParticles.reserve(2400);
+    std::uint32_t state=0xB71A5EEDu;
+    const auto next=[&state]() -> std::uint32_t {
+        state=state*1664525u+1013904223u;
+        return state;
+    };
+    const auto random01=[&next]() -> double {
+        return static_cast<double>(next() & 0x00FFFFFFu)/16777215.0;
+    };
+    const SDL_Color armPalette[4]={{115,160,219,150},{165,128,210,145},
+                                    {95,190,205,150},{219,157,126,145}};
+    // Dense logarithmic-arm dust and nebula flecks: generated once, projected
+    // and depth-sorted each frame using a reusable render buffer.
+    for(int arm=0;arm<4;++arm) {
+        for(int i=0;i<430;++i) {
+            const double t=(i+random01())/430.0;
+            const double radial=0.055+0.96*t;
+            const double angle=arm*(PI*0.5)+std::log(radial/0.055)*0.72+
+                               (random01()-0.5)*(0.13+radial*0.08);
+            const double spread=(random01()-0.5)*(0.018+radial*0.045);
+            const double r=radial+spread;
+            GalaxyDustParticle p;
+            p.x=std::cos(angle)*r;
+            p.z=std::sin(angle)*r;
+            p.y=(random01()-0.5)*(random01()<0.15?0.15:0.065);
+            p.size=static_cast<float>(random01()<0.12?2.0:1.0);
+            SDL_Color c=armPalette[arm];
+            const int variation=static_cast<int>(random01()*55.0);
+            c.r=static_cast<Uint8>(std::min(255,static_cast<int>(c.r)+variation));
+            c.g=static_cast<Uint8>(std::min(255,static_cast<int>(c.g)+variation/2));
+            c.b=static_cast<Uint8>(std::min(255,static_cast<int>(c.b)+variation));
+            c.a=static_cast<Uint8>(65+random01()*125.0);
+            p.color=c;
+            galaxyDustParticles.push_back(p);
+        }
+    }
+    // A sparse, tilted halo makes the spiral sit inside a larger star field.
+    for(int i=0;i<520;++i) {
+        const double azimuth=random01()*2.0*PI;
+        const double vertical=(random01()*2.0-1.0);
+        const double radial=1.10+random01()*0.75;
+        const double planar=std::sqrt(std::max(0.0,1.0-vertical*vertical));
+        GalaxyDustParticle p;
+        p.x=std::cos(azimuth)*planar*radial;
+        p.y=vertical*radial*0.62;
+        p.z=std::sin(azimuth)*planar*radial;
+        p.size=static_cast<float>(random01()<0.08?2.0:1.0);
+        p.color={static_cast<Uint8>(105+random01()*55.0),
+                 static_cast<Uint8>(125+random01()*55.0),
+                 static_cast<Uint8>(170+random01()*65.0),
+                 static_cast<Uint8>(35+random01()*80.0)};
+        galaxyDustParticles.push_back(p);
+    }
+    // Remote galaxies are fixed on a faint celestial shell and are never clickable.
+    for(int i=0;i<7;++i) {
+        const double azimuth=random01()*2.0*PI;
+        const double vertical=random01()*1.4-0.7;
+        const double planar=std::sqrt(std::max(0.0,1.0-vertical*vertical));
+        const double radius=2.15+random01()*0.45;
+        GalaxyBackdrop g;
+        g.x=std::cos(azimuth)*planar*radius;
+        g.y=vertical*radius;
+        g.z=std::sin(azimuth)*planar*radius;
+        g.radius=0.045+random01()*0.07;
+        g.flatten=0.20+random01()*0.55;
+        g.rotation=random01()*2.0*PI;
+        g.color={static_cast<Uint8>(130+random01()*65.0),
+                 static_cast<Uint8>(145+random01()*65.0),
+                 static_cast<Uint8>(190+random01()*60.0),
+                 static_cast<Uint8>(32+random01()*42.0)};
+        galaxyBackdropObjects.push_back(g);
+    }
+    galaxyDustRenderBuffer.reserve(galaxyDustParticles.size());
+    galaxyNodeRenderBuffer.reserve(80);
+    galaxyEnvironmentReady=true;
+}
+int FindHoveredGalaxyNode(int x,int y,int width,int height) {
+    if(!galaxySectorReady||galaxyTransition!=GalaxyTransitionState::None) return -1;
+    int best=-1;
+    double bestDistance=std::numeric_limits<double>::infinity();
+    for(std::size_t i=0;i<galaxySectorNodes.size();++i) {
+        const GalaxyNodePreview& node=galaxySectorNodes[i];
+        const ProjectedPoint p=GalaxyProjectPoint(node.x,node.y,node.z,width,height,1.0,1.0,false);
+        const double dx=x-p.x,dy=y-p.y;
+        const double size=std::max(9.0,node.radius*galaxyCameraZoom*1.5);
+        const double distance=dx*dx+dy*dy;
+        if(distance<=size*size&&distance<bestDistance) {
+            bestDistance=distance;
+            best=static_cast<int>(i);
+        }
+    }
+    return best;
 }
 void DrawMenuTextLeft(SDL_Renderer* renderer, TTF_Font* font, const std::string& text,
                       int x, int y, SDL_Color color) {
@@ -988,6 +1164,10 @@ void CloseSeedOverlay() {
     galaxyTransition=GalaxyTransitionState::None;
     galaxyTransitionElapsed=0.0;
     galaxyCancelTransition=false;
+    galaxyPointerDown=false;
+    galaxyPointerRotate=false;
+    galaxyPointerMoved=false;
+    SDL_CaptureMouse(SDL_FALSE);
     SetSeedFieldFocus(false);
 }
 void WarpFromOverlay(std::uint64_t seed) {
@@ -1023,43 +1203,19 @@ void SubmitOverlaySeed() {
     std::uint64_t seed=0;
     if(!ParseSystemId(seedText,seed)){ seedStatus="Enter a numeric Seed (digits only)"; return; }
     seedStatus.clear();
-    BeginGalaxyWarp(seed,-1);
+    int nodeIndex=-1;
+    for(std::size_t i=0;i<galaxySectorNodes.size();++i) {
+        if(galaxySectorNodes[i].seed==seed) {
+            nodeIndex=static_cast<int>(i);
+            selectedGalaxyNode=nodeIndex;
+            break;
+        }
+    }
+    BeginGalaxyWarp(seed,nodeIndex);
 }
 double GalaxyEase() {
     const double t=std::max(0.0,std::min(1.0,galaxyTransitionElapsed/0.7));
     return t*t*(3.0-2.0*t);
-}
-double GalaxyMapRadius(int width,int height) {
-    return std::max(80.0,std::min(width*0.43,(height-180)*0.46));
-}
-Point GalaxyNodeScreenPoint(const GalaxyNodePreview& node,int width,int height,
-                            double scale,double progress,bool leaving) {
-    const double radius=GalaxyMapRadius(width,height);
-    double x=node.x,y=node.y;
-    if(leaving&&pendingGalaxyNode>=0&&pendingGalaxyNode<static_cast<int>(galaxySectorNodes.size())) {
-        const GalaxyNodePreview& target=galaxySectorNodes[static_cast<std::size_t>(pendingGalaxyNode)];
-        x-=target.x*progress; y-=target.y*progress;
-    }
-    return {static_cast<int>(width*0.5+x*radius*scale),
-            static_cast<int>(height*0.5-26.0+y*radius*scale)};
-}
-void DrawGalaxyFilledCircle(SDL_Renderer* renderer,int cx,int cy,int radius,SDL_Color color) {
-    if(radius<=0) return;
-    SDL_SetRenderDrawColor(renderer,color.r,color.g,color.b,color.a);
-    for(int y=-radius;y<=radius;++y) {
-        const int x=static_cast<int>(std::sqrt(static_cast<double>(radius*radius-y*y)));
-        SDL_RenderDrawLine(renderer,cx-x,cy+y,cx+x,cy+y);
-    }
-}
-int FindHoveredGalaxyNode(int x,int y,int width,int height) {
-    if(!galaxySectorReady||galaxyTransition!=GalaxyTransitionState::None) return -1;
-    int best=-1; double bestDistance=18.0*18.0;
-    for(std::size_t i=0;i<galaxySectorNodes.size();++i) {
-        const Point p=GalaxyNodeScreenPoint(galaxySectorNodes[i],width,height,1.0,1.0,false);
-        const double dx=x-p.x,dy=y-p.y,d=dx*dx+dy*dy;
-        if(d<bestDistance){ bestDistance=d; best=static_cast<int>(i); }
-    }
-    return best;
 }
 
 } // namespace
@@ -1069,21 +1225,43 @@ void ToggleSystemOverlay() {
         BeginGalaxyCloseTransition();
         return;
     }
-    isDragging=false; isGuidingShip=false; SDL_CaptureMouse(SDL_FALSE);
+    isDragging=false;
+    isGuidingShip=false;
+    SDL_CaptureMouse(SDL_FALSE);
     galaxyReturnScreen=screenState;
     galaxyReturnPaused=isPaused;
     if(screenState==ScreenState::Playing) isPaused=true;
     if(!galaxySectorReady) RebuildGalaxySector();
     EnsureCurrentSystemNode();
-    seedText=std::to_string(currentSystem.seed); seedStatus.clear();
+    EnsureGalaxyEnvironment();
+    seedText=std::to_string(currentSystem.seed);
+    seedStatus.clear();
+    galaxyCameraZoomTarget=galaxyCameraZoom=1.0;
+    galaxyYawVelocity=galaxyPitchVelocity=0.0;
     seedOverlayOpen=true;
     galaxyTransition=GalaxyTransitionState::Entering;
     galaxyTransitionElapsed=0.0;
     SetSeedFieldFocus(false);
 }
 void UpdateGalaxyTransition(double deltaSeconds) {
+    const double dt=std::max(0.0,std::min(0.1,deltaSeconds));
+    if(seedOverlayOpen) {
+        const double zoomEase=1.0-std::exp(-8.0*dt);
+        galaxyCameraZoom+=(galaxyCameraZoomTarget-galaxyCameraZoom)*zoomEase;
+        if(!galaxyPointerDown) {
+            galaxyCameraYaw+=galaxyYawVelocity*dt;
+            galaxyCameraPitch+=galaxyPitchVelocity*dt;
+            const double friction=std::exp(-4.2*dt);
+            galaxyYawVelocity*=friction;
+            galaxyPitchVelocity*=friction;
+            if(std::abs(galaxyYawVelocity)<0.0002) galaxyYawVelocity=0.0;
+            if(std::abs(galaxyPitchVelocity)<0.0002) galaxyPitchVelocity=0.0;
+        }
+        galaxyCameraYaw=std::fmod(galaxyCameraYaw,2.0*PI);
+        galaxyCameraPitch=std::max(-1.30,std::min(1.30,galaxyCameraPitch));
+    }
     if(!seedOverlayOpen||galaxyTransition==GalaxyTransitionState::None) return;
-    galaxyTransitionElapsed+=std::max(0.0,deltaSeconds);
+    galaxyTransitionElapsed+=dt;
     if(galaxyTransitionElapsed<0.7) return;
     if(galaxyTransition==GalaxyTransitionState::Entering) {
         galaxyTransition=GalaxyTransitionState::None;
@@ -1124,71 +1302,233 @@ void HandleSystemTextInput(const char* utf8Text) {
         seedText.push_back(*c); seedStatus.clear();
     }
 }
+void BeginGalaxyPointer(int x,int y,int width,int height) {
+    if(!seedOverlayOpen||galaxyTransition!=GalaxyTransitionState::None) return;
+    menuMouseX=x;
+    menuMouseY=y;
+    galaxyPointerDown=true;
+    galaxyPointerMoved=false;
+    galaxyPointerLastX=x;
+    galaxyPointerLastY=y;
+    const int cx=width/2;
+    const bool overUi=InRect(GalaxySolRect(),x,y)||
+        InRect(GalaxyRerollRect(width),x,y)||
+        InRect(GalaxySeedFieldRect(cx,height),x,y)||
+        InRect(GalaxyJumpRect(cx,height),x,y);
+    galaxyPointerRotate=!overUi;
+}
+void MoveGalaxyPointer(int x,int y) {
+    menuMouseX=x;
+    menuMouseY=y;
+    if(!galaxyPointerDown||!galaxyPointerRotate) return;
+    const int dx=x-galaxyPointerLastX;
+    const int dy=y-galaxyPointerLastY;
+    galaxyPointerLastX=x;
+    galaxyPointerLastY=y;
+    if(std::abs(dx)+std::abs(dy)>1) galaxyPointerMoved=true;
+    if(!galaxyPointerMoved) return;
+    const double yawDelta=dx*0.0065;
+    const double pitchDelta=dy*0.0055;
+    galaxyCameraYaw+=yawDelta;
+    galaxyCameraPitch=std::max(-1.30,std::min(1.30,galaxyCameraPitch+pitchDelta));
+    galaxyYawVelocity=yawDelta*11.0;
+    galaxyPitchVelocity=pitchDelta*11.0;
+}
+void EndGalaxyPointer(int x,int y,int width,int height) {
+    if(!galaxyPointerDown) return;
+    const bool didRotate=galaxyPointerMoved;
+    galaxyPointerDown=false;
+    galaxyPointerRotate=false;
+    galaxyPointerMoved=false;
+    menuMouseX=x;
+    menuMouseY=y;
+    if(!didRotate) HandleSystemOverlayClick(x,y,width,height);
+}
+void HandleGalaxyWheel(int wheelY) {
+    if(!seedOverlayOpen||wheelY==0) return;
+    galaxyCameraZoomTarget*=std::pow(1.18,static_cast<double>(wheelY));
+    galaxyCameraZoomTarget=std::max(0.48,std::min(3.4,galaxyCameraZoomTarget));
+}
+
+void DrawGalaxyBackdrop(SDL_Renderer* renderer,const GalaxyBackdrop& galaxy,
+                        int width,int height,double scale,double progress,bool leaving) {
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
+    const ProjectedPoint center=GalaxyProjectPoint(galaxy.x,galaxy.y,galaxy.z,
+        width,height,scale,progress,leaving);
+    const int halo=std::max(3,static_cast<int>(galaxy.radius*GalaxyMapRadius(width,height)*1.9*scale));
+    SDL_Color haze=galaxy.color;
+    haze.a=static_cast<Uint8>(galaxy.color.a*0.30);
+    DrawGalaxyFilledCircle(renderer,static_cast<int>(center.x),static_cast<int>(center.y),halo,haze);
+    SDL_SetRenderDrawColor(renderer,galaxy.color.r,galaxy.color.g,galaxy.color.b,galaxy.color.a);
+    Point previous={0,0};
+    for(int i=0;i<=40;++i) {
+        const double a=2.0*PI*i/40.0+galaxy.rotation;
+        const double lx=std::cos(a)*galaxy.radius;
+        const double ly=std::sin(a)*galaxy.radius*galaxy.flatten;
+        const ProjectedPoint p=GalaxyProjectPoint(galaxy.x+lx,galaxy.y+ly,galaxy.z,
+            width,height,scale,progress,leaving);
+        Point point={static_cast<int>(std::lround(p.x)),static_cast<int>(std::lround(p.y))};
+        if(i>0) SDL_RenderDrawLine(renderer,previous.x,previous.y,point.x,point.y);
+        previous=point;
+    }
+    SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_NONE);
+}
+void DrawGalaxyCore(SDL_Renderer* renderer,int width,int height,double scale,
+                    double progress,bool leaving,Uint8 alpha) {
+    const double rings[5]={0.26,0.18,0.115,0.070,0.035};
+    const SDL_Color colors[5]={{236,142,79,16},{255,172,93,24},{255,201,135,38},
+                                {255,224,176,76},{255,247,222,150}};
+    for(int layer=0;layer<5;++layer) {
+        bool hasPrevious=false;
+        Point previous={0,0};
+        for(int i=0;i<=100;++i) {
+            const double a=2.0*PI*i/100.0;
+            const ProjectedPoint projected=GalaxyProjectPoint(
+                std::cos(a)*rings[layer],0.012*std::sin(a*2.0),
+                std::sin(a)*rings[layer],width,height,scale,progress,leaving);
+            Point point={static_cast<int>(std::lround(projected.x)),
+                         static_cast<int>(std::lround(projected.y))};
+            SDL_SetRenderDrawColor(renderer,colors[layer].r,colors[layer].g,
+                colors[layer].b,static_cast<Uint8>(colors[layer].a*alpha/255));
+            if(hasPrevious) SDL_RenderDrawLine(renderer,previous.x,previous.y,point.x,point.y);
+            previous=point;
+            hasPrevious=true;
+        }
+    }
+    const ProjectedPoint core=GalaxyProjectPoint(0,0,0,width,height,scale,progress,leaving);
+    const int coreRadius=std::max(3,static_cast<int>(9.0*galaxyCameraZoom*scale));
+    DrawGalaxyFilledCircle(renderer,static_cast<int>(core.x),static_cast<int>(core.y),coreRadius*3,
+        {255,178,111,static_cast<Uint8>(alpha*0.20)});
+    DrawGalaxyFilledCircle(renderer,static_cast<int>(core.x),static_cast<int>(core.y),coreRadius*2,
+        {255,216,164,static_cast<Uint8>(alpha*0.55)});
+    DrawGalaxyFilledCircle(renderer,static_cast<int>(core.x),static_cast<int>(core.y),coreRadius,
+        {255,249,222,alpha});
+    DrawGalaxyFilledCircle(renderer,static_cast<int>(core.x),static_cast<int>(core.y),
+        std::max(2,coreRadius/3),{255,255,249,alpha});
+}
+
 void DrawSystemOverlay(SDL_Renderer* renderer,TTF_Font* font,int width,int height) {
     if(!seedOverlayOpen) return;
     if(!galaxySectorReady) RebuildGalaxySector();
+    EnsureGalaxyEnvironment();
     const bool entering=galaxyTransition==GalaxyTransitionState::Entering;
     const bool leaving=galaxyTransition==GalaxyTransitionState::Leaving;
     const double progress=GalaxyEase();
-    const double scale=entering?0.22+0.78*progress:(leaving?1.0+2.6*progress:1.0);
-    const Uint8 alpha=static_cast<Uint8>(entering?55+200*progress:(leaving?255*(1.0-progress):245));
+    const double transitionScale=entering?0.22+0.78*progress:
+        (leaving?1.0+2.6*progress:1.0);
+    const Uint8 alpha=static_cast<Uint8>(entering?55+200*progress:
+        (leaving?255*(1.0-progress):245));
+
     SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_BLEND);
     SDL_SetRenderDrawColor(renderer,2,5,15,static_cast<Uint8>(alpha*0.94));
-    SDL_Rect backdrop={0,0,width,height}; SDL_RenderFillRect(renderer,&backdrop);
+    SDL_Rect backdrop={0,0,width,height};
+    SDL_RenderFillRect(renderer,&backdrop);
     SDL_SetRenderDrawColor(renderer,8,17,38,alpha);
-    SDL_Rect frame={12,12,width-24,height-24}; SDL_RenderFillRect(renderer,&frame);
-    SDL_SetRenderDrawColor(renderer,67,151,207,alpha); SDL_RenderDrawRect(renderer,&frame);
-    const int cx=width/2,cy=height/2-26;
-    const double radius=GalaxyMapRadius(width,height);
-    // Tilted four-arm spiral guides.
-    for(int arm=0;arm<4;++arm) {
-        bool havePrevious=false; Point previous={cx,cy};
-        for(int step=1;step<=70;++step) {
-            const double radial=0.04+0.96*step/70.0;
-            const double angle=arm*(PI*0.5)+radial*4.25;
-            const double x=std::cos(angle)*radial;
-            const double y=std::sin(angle)*radial*0.72;
-            double shiftX=0.0,shiftY=0.0;
-            if(leaving&&pendingGalaxyNode>=0&&pendingGalaxyNode<static_cast<int>(galaxySectorNodes.size())) {
-                shiftX=galaxySectorNodes[static_cast<std::size_t>(pendingGalaxyNode)].x*progress;
-                shiftY=galaxySectorNodes[static_cast<std::size_t>(pendingGalaxyNode)].y*progress;
-            }
-            const Point point={static_cast<int>(cx+(x-shiftX)*radius*scale),
-                               static_cast<int>(cy+(y-shiftY)*radius*scale)};
-            const Uint8 armAlpha=static_cast<Uint8>((entering?70+70*progress:125)*(leaving?1.0-progress:1.0));
-            SDL_SetRenderDrawColor(renderer,62,104,168,armAlpha);
-            if(havePrevious) SDL_RenderDrawLine(renderer,previous.x,previous.y,point.x,point.y);
-            previous=point; havePrevious=true;
+    SDL_Rect frame={12,12,width-24,height-24};
+    SDL_RenderFillRect(renderer,&frame);
+    SDL_SetRenderDrawColor(renderer,67,151,207,alpha);
+    SDL_RenderDrawRect(renderer,&frame);
+
+    // Remote galaxies are projected on the celestial shell, never selectable.
+    for(const GalaxyBackdrop& galaxy:galaxyBackdropObjects)
+        DrawGalaxyBackdrop(renderer,galaxy,width,height,transitionScale,progress,leaving);
+
+    // Generate the static environment only once. Each frame only transforms,
+    // culls, sorts and draws the cached particles.
+    galaxyDustRenderBuffer.clear();
+    const double fade=alpha/255.0;
+    for(const GalaxyDustParticle& particle:galaxyDustParticles) {
+        const ProjectedPoint p=GalaxyProjectPoint(particle.x,particle.y,particle.z,
+            width,height,transitionScale,progress,leaving);
+        if(p.x < -4.0 || p.x > width+4.0 || p.y < -4.0 || p.y > height+4.0) continue;
+        GalaxyDrawParticle item;
+        item.depth=p.depth;
+        item.x=static_cast<int>(std::lround(p.x));
+        item.y=static_cast<int>(std::lround(p.y));
+        item.size=std::max(1,static_cast<int>(particle.size*galaxyCameraZoom));
+        item.color=particle.color;
+        item.color.a=static_cast<Uint8>(item.color.a*fade);
+        galaxyDustRenderBuffer.push_back(item);
+    }
+    std::sort(galaxyDustRenderBuffer.begin(),galaxyDustRenderBuffer.end(),
+        [](const GalaxyDrawParticle& a,const GalaxyDrawParticle& b) {
+            return a.depth < b.depth;
+        });
+    for(const GalaxyDrawParticle& particle:galaxyDustRenderBuffer) {
+        SDL_SetRenderDrawColor(renderer,particle.color.r,particle.color.g,
+                               particle.color.b,particle.color.a);
+        SDL_RenderDrawPoint(renderer,particle.x,particle.y);
+        if(particle.size>1) {
+            SDL_RenderDrawPoint(renderer,particle.x+1,particle.y);
+            SDL_RenderDrawPoint(renderer,particle.x,particle.y+1);
         }
     }
-    const int core=std::max(3,static_cast<int>(13.0*scale));
-    DrawGalaxyFilledCircle(renderer,cx,cy,core*4,{255,126,70,static_cast<Uint8>(alpha*0.10)});
-    DrawGalaxyFilledCircle(renderer,cx,cy,core*2,{255,178,100,static_cast<Uint8>(alpha*0.22)});
-    DrawGalaxyFilledCircle(renderer,cx,cy,core,{255,235,195,alpha});
-    DrawGalaxyFilledCircle(renderer,cx,cy,std::max(2,core/3),{255,255,238,alpha});
+
+    // Four logarithmic spiral guides make the arm geometry legible through dust.
+    for(int arm=0;arm<4;++arm) {
+        bool havePrevious=false;
+        Point previous={0,0};
+        for(int step=0;step<=100;++step) {
+            const double radial=0.055+0.95*step/100.0;
+            const double angle=arm*(PI*0.5)+std::log(radial/0.055)*0.72;
+            const ProjectedPoint p=GalaxyProjectPoint(std::cos(angle)*radial,0.0,
+                std::sin(angle)*radial,width,height,transitionScale,progress,leaving);
+            const Point point={static_cast<int>(std::lround(p.x)),
+                               static_cast<int>(std::lround(p.y))};
+            SDL_SetRenderDrawColor(renderer,83,131,192,
+                static_cast<Uint8>((entering?80+90*progress:115)*(leaving?1.0-progress:1.0)));
+            if(havePrevious) SDL_RenderDrawLine(renderer,previous.x,previous.y,point.x,point.y);
+            previous=point;
+            havePrevious=true;
+        }
+    }
+
+    // Layered gold-to-white bulge and bright central nucleus.
+    DrawGalaxyCore(renderer,width,height,transitionScale,progress,leaving,alpha);
+
+    // Render selectable star systems in depth order, above the ambient dust.
+    galaxyNodeRenderBuffer.clear();
     for(std::size_t i=0;i<galaxySectorNodes.size();++i) {
         const GalaxyNodePreview& node=galaxySectorNodes[i];
-        const Point p=GalaxyNodeScreenPoint(node,width,height,scale,progress,leaving);
-        const int size=std::max(2,static_cast<int>(node.radius*(entering?0.75+progress*0.25:1.0)));
-        SDL_Color glow=node.color; glow.a=static_cast<Uint8>(alpha*0.20);
-        DrawGalaxyFilledCircle(renderer,p.x,p.y,size*4,glow);
-        glow.a=static_cast<Uint8>(alpha*0.42);
-        DrawGalaxyFilledCircle(renderer,p.x,p.y,size*2,glow);
-        glow.a=alpha; DrawGalaxyFilledCircle(renderer,p.x,p.y,size,glow);
-        if(static_cast<int>(i)==selectedGalaxyNode&&!leaving) {
-            SDL_SetRenderDrawColor(renderer,210,238,255,alpha);
-            SDL_Rect mark={p.x-size-4,p.y-size-4,(size+4)*2,(size+4)*2};
-            SDL_RenderDrawRect(renderer,&mark);
-        }
+        galaxyNodeRenderBuffer.push_back(std::make_pair(static_cast<int>(i),
+            GalaxyProjectPoint(node.x,node.y,node.z,width,height,transitionScale,progress,leaving)));
     }
+    std::sort(galaxyNodeRenderBuffer.begin(),galaxyNodeRenderBuffer.end(),
+        [](const std::pair<int,ProjectedPoint>& a,const std::pair<int,ProjectedPoint>& b) {
+            return a.second.depth < b.second.depth;
+        });
+    const int hovered=leaving?-1:FindHoveredGalaxyNode(menuMouseX,menuMouseY,width,height);
+    for(const std::pair<int,ProjectedPoint>& entry:galaxyNodeRenderBuffer) {
+        const int index=entry.first;
+        const GalaxyNodePreview& node=galaxySectorNodes[static_cast<std::size_t>(index)];
+        const ProjectedPoint& projection=entry.second;
+        const int px=static_cast<int>(std::lround(projection.x));
+        const int py=static_cast<int>(std::lround(projection.y));
+        const bool highlighted=(index==hovered||index==selectedGalaxyNode)&&!leaving;
+        const int size=std::max(3,static_cast<int>(node.radius*galaxyCameraZoom*
+                                                    transitionScale*0.72));
+        SDL_Color glow=node.color;
+        glow.a=static_cast<Uint8>(alpha*(highlighted?0.42:0.18));
+        DrawGalaxyFilledCircle(renderer,px,py,size*(highlighted?5:3),glow);
+        glow.a=static_cast<Uint8>(alpha*(highlighted?0.82:0.48));
+        DrawGalaxyFilledCircle(renderer,px,py,size*2,glow);
+        glow.a=alpha;
+        DrawGalaxyFilledCircle(renderer,px,py,size,glow);
+        if(highlighted)
+            DrawCircleOutline(renderer,px,py,size+5,{220,241,255,alpha},36);
+    }
+
     if(!leaving) {
-        DrawMenuText(renderer,font,"SPIRAL GALAXY  //  "+std::to_string(galaxySectorNodes.size())+" STAR SYSTEMS",cx,28,{165,222,255,255});
+        const int cx=width/2;
+        DrawMenuText(renderer,font,
+            "SPIRAL GALAXY  //  "+std::to_string(galaxySectorNodes.size())+" STAR SYSTEMS",
+            cx,28,{165,222,255,255});
         DrawSmallButton(renderer,font,GalaxySolRect(),"RETURN TO SOL");
         DrawSmallButton(renderer,font,GalaxyRerollRect(width),"REROLL GALAXY");
-        int hovered=FindHoveredGalaxyNode(menuMouseX,menuMouseY,width,height);
-        if(hovered<0) hovered=selectedGalaxyNode;
-        if(hovered>=0&&hovered<static_cast<int>(galaxySectorNodes.size())) {
-            const GalaxyNodePreview& node=galaxySectorNodes[static_cast<std::size_t>(hovered)];
+
+        const int tooltipNode=hovered>=0?hovered:selectedGalaxyNode;
+        if(tooltipNode>=0&&tooltipNode<static_cast<int>(galaxySectorNodes.size())) {
+            const GalaxyNodePreview& node=galaxySectorNodes[static_cast<std::size_t>(tooltipNode)];
             DrawMenuText(renderer,font,node.name+"  |  "+node.starType+"  |  "+
                 std::to_string(node.planetCount)+" planets  |  Seed "+std::to_string(node.seed),
                 cx,height-126,{224,236,249,255});
@@ -1196,12 +1536,15 @@ void DrawSystemOverlay(SDL_Renderer* renderer,TTF_Font* font,int width,int heigh
         DrawMenuText(renderer,font,"ENTER SEED",cx-253,height-103,{190,213,238,255});
         DrawSeedField(renderer,font,GalaxySeedFieldRect(cx,height));
         DrawSmallButton(renderer,font,GalaxyJumpRect(cx,height),"JUMP");
-        if(!seedStatus.empty()) DrawMenuText(renderer,font,seedStatus,cx,height-34,{255,130,120,255});
-        else DrawMenuText(renderer,font,"Click a star to warp  |  G / ESC returns to your current system",
-                          cx,height-34,{132,166,196,255});
+        if(!seedStatus.empty())
+            DrawMenuText(renderer,font,seedStatus,cx,height-34,{255,130,120,255});
+        else
+            DrawMenuText(renderer,font,"Drag to orbit  |  Wheel to zoom  |  Click a star to jump",
+                         cx,height-34,{132,166,196,255});
     }
     SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_NONE);
 }
+
 bool HandleSystemOverlayClick(int x,int y,int width,int height) {
     menuMouseX=x; menuMouseY=y;
     if(galaxyTransition!=GalaxyTransitionState::None) return true;
@@ -1237,13 +1580,13 @@ bool HandleGalaxyHudClick(int x,int y,int width,int height) {
 
 
 namespace {
-SDL_Rect UpgradeShopPanelRect(int cx, int cy) { return {cx - 390, cy - 220, 780, 440}; }
-SDL_Rect UpgradeShopCloseRect(int cx, int cy) { return {cx + 344, cy - 205, 30, 28}; }
+SDL_Rect UpgradeShopPanelRect(int cx, int cy) { return {cx - 390, cy - 250, 780, 500}; }
+SDL_Rect UpgradeShopCloseRect(int cx, int cy) { return {cx + 344, cy - 235, 30, 28}; }
 SDL_Rect UpgradeShopBuyRect(int cx, int cy, int index) {
-    return {cx + 245, cy - 115 + index * 88, 112, 34};
+    return {cx + 255, cy - 162 + index * 86, 110, 32};
 }
 int UpgradeCost(int index, int level) {
-    const int baseCost[3] = {2, 3, 2};
+    const int baseCost[4] = {2, 3, 2, 3};
     const int nextLevel = level + 1;
     return baseCost[index] * nextLevel * nextLevel;
 }
@@ -1252,8 +1595,9 @@ void ApplyUpgradeLevel(int index) {
     else if (index == 1) weaponFireRateMultiplier = 1.0 + 0.20 * weaponUpgradeLevel;
     else if (index == 2) laserProjectileLifetime =
         LASER_PROJECTILE_LIFETIME * (1.0 + 0.25 * laserUpgradeLevel);
+    else if (index == 3) enemyAutoLockRange = 160.0 * (1.0 + 0.20 * targetLockUpgradeLevel);
 }
-}
+
 void ToggleUpgradeShop() {
     if (IsSystemOverlayOpen()) return;
     if (upgradeShopOpen) { upgradeShopOpen = false; return; }
@@ -1278,19 +1622,25 @@ void DrawUpgradeShop(SDL_Renderer* renderer, TTF_Font* font, int width, int heig
     SDL_SetRenderDrawColor(renderer, 95, 165, 219, 255);
     SDL_RenderDrawRect(renderer, &panel);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
-    DrawMenuText(renderer, font, "COIN UPGRADE SHOP", cx, panel.y + 22, {151, 222, 255, 255});
-    DrawMenuText(renderer, font, "COINS AVAILABLE: " + std::to_string(score),
-                 cx, panel.y + 52, {255, 218, 135, 255});
+    DrawMenuText(renderer, font, "COIN UPGRADE SHOP", cx, panel.y + 20, {151, 222, 255, 255});
+    DrawMenuText(renderer, font, "COINS AVAILABLE: " + std::to_string(coins),
+                 cx, panel.y + 50, {255, 218, 135, 255});
     DrawSmallButton(renderer, font, UpgradeShopCloseRect(cx, cy), "X");
-    const char* names[3] = {"ENGINE SPEED", "WEAPON FIRE RATE", "LASER LIFETIME / RANGE"};
-    const char* descriptions[3] = {
+
+    const char* names[4] = {
+        "ENGINE SPEED", "WEAPON FIRE RATE", "LASER LIFETIME / RANGE", "TARGET LOCK RANGE"
+    };
+    const char* descriptions[4] = {
         "+12% cruise and boost speed per level",
         "+20% firing rate per level",
-        "+25% laser lifetime and range per level"
+        "+25% laser lifetime and range per level",
+        "+20% automatic enemy lock distance per level"
     };
-    const int levels[3] = {engineUpgradeLevel, weaponUpgradeLevel, laserUpgradeLevel};
-    for (int i = 0; i < 3; ++i) {
-        SDL_Rect card = {panel.x + 16, cy - 112 + i * 88, panel.w - 32, 76};
+    const int levels[4] = {
+        engineUpgradeLevel, weaponUpgradeLevel, laserUpgradeLevel, targetLockUpgradeLevel
+    };
+    for (int i = 0; i < 4; ++i) {
+        SDL_Rect card = {panel.x + 16, cy - 172 + i * 86, panel.w - 32, 74};
         const bool hovered = InRect(card, menuMouseX, menuMouseY);
         SDL_SetRenderDrawColor(renderer, hovered ? 21 : 12, hovered ? 48 : 31,
                                hovered ? 75 : 52, 250);
@@ -1298,42 +1648,61 @@ void DrawUpgradeShop(SDL_Renderer* renderer, TTF_Font* font, int width, int heig
         SDL_SetRenderDrawColor(renderer, hovered ? 112 : 60, hovered ? 188 : 112,
                                hovered ? 236 : 165, 255);
         SDL_RenderDrawRect(renderer, &card);
-        DrawMenuTextLeft(renderer, font, names[i], panel.x + 24, card.y + 8, {220, 237, 252, 255});
-        DrawMenuTextLeft(renderer, font, descriptions[i], panel.x + 24, card.y + 34, {145, 183, 211, 255});
+        DrawMenuTextLeft(renderer, font, names[i], panel.x + 24, card.y + 7,
+                         {220, 237, 252, 255});
+        DrawMenuTextLeft(renderer, font, descriptions[i], panel.x + 24, card.y + 34,
+                         {145, 183, 211, 255});
         const int level = levels[i];
         DrawMenuText(renderer, font, "Lv " + std::to_string(level) + "/5",
-                     cx + 110, card.y + 8, {255, 220, 150, 255});
+                     cx + 78, card.y + 8, {255, 220, 150, 255});
         if (level >= 5) {
-            DrawMenuText(renderer, font, "MAX LEVEL", cx + 300, card.y + 39, {123, 226, 177, 255});
+            DrawMenuText(renderer, font, "MAX LEVEL", cx + 274, card.y + 39,
+                         {123, 226, 177, 255});
         } else {
             DrawMenuText(renderer, font, "Cost: " + std::to_string(UpgradeCost(i, level)),
-                         cx + 180, card.y + 39, {255, 204, 125, 255});
+                         cx + 160, card.y + 39, {255, 204, 125, 255});
             DrawSmallButton(renderer, font, UpgradeShopBuyRect(cx, cy, i), "BUY");
         }
     }
     if (!upgradeShopStatus.empty())
-        DrawMenuText(renderer, font, upgradeShopStatus, cx, panel.y + 408, {255, 150, 125, 255});
+        DrawMenuText(renderer, font, upgradeShopStatus, cx, panel.y + panel.h - 26,
+                     {255, 150, 125, 255});
     else
-        DrawMenuText(renderer, font, "Press U or ESC to close", cx, panel.y + 408, {132, 166, 196, 255});
+        DrawMenuText(renderer, font, "Press U or ESC to close", cx, panel.y + panel.h - 26,
+                     {132, 166, 196, 255});
 }
+
 bool HandleUpgradeShopClick(int x, int y, int width, int height) {
     if (!upgradeShopOpen) return false;
     const int cx = width / 2, cy = height / 2;
     if (InRect(UpgradeShopCloseRect(cx, cy), x, y)) {
+        PlaySound(SoundEffect::UiClick);
         ToggleUpgradeShop();
         return true;
     }
-    int* levels[3] = {&engineUpgradeLevel, &weaponUpgradeLevel, &laserUpgradeLevel};
-    for (int i = 0; i < 3; ++i) {
+    int* levels[4] = {
+        &engineUpgradeLevel, &weaponUpgradeLevel, &laserUpgradeLevel, &targetLockUpgradeLevel
+    };
+    for (int i = 0; i < 4; ++i) {
         if (!InRect(UpgradeShopBuyRect(cx, cy, i), x, y)) continue;
-        if (*levels[i] >= 5) { upgradeShopStatus = "This upgrade is already at maximum level"; return true; }
+        if (*levels[i] >= 5) {
+            upgradeShopStatus = "This upgrade is already at maximum level";
+            return true;
+        }
         const int cost = UpgradeCost(i, *levels[i]);
-        if (score < cost) { upgradeShopStatus = "Not enough coins"; return true; }
-        score -= cost;
+        if (coins < cost) {
+            upgradeShopStatus = "Not enough coins";
+            return true;
+        }
+        PlaySound(SoundEffect::UiClick);
+        coins -= cost;
         ++(*levels[i]);
         ApplyUpgradeLevel(i);
-        upgradeShopStatus = std::string("Purchased ") +
-            (i == 0 ? "Engine Speed" : (i == 1 ? "Weapon Fire Rate" : "Laser Range"));
+        SaveGame();
+        static const char* upgradeNames[4] = {
+            "Engine Speed", "Weapon Fire Rate", "Laser Range", "Target Lock Range"
+        };
+        upgradeShopStatus = std::string("Purchased ") + upgradeNames[i];
         return true;
     }
     return true;
@@ -1426,7 +1795,13 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
             SDL_SetRenderDrawColor(renderer,mod.enabled?67:63,mod.enabled?154:89,mod.enabled?128:110,255);
             SDL_RenderDrawRect(renderer,&row);
             DrawMenuTextLeft(renderer,font,mod.name+"  v"+mod.version,row.x+12,row.y+4,{220,237,252,255});
-            DrawMenuTextLeft(renderer,font,FitTail(font,mod.description,260),row.x+12,row.y+22,{139,170,198,255});
+            std::string overrideTags;
+            if(mod.overridesAudio) overrideTags += "[Audio] ";
+            if(mod.overridesTextures) overrideTags += "[Textures] ";
+            if(mod.overridesModels) overrideTags += "[Models] ";
+            if(overrideTags.empty()) overrideTags = "[No overrides] ";
+            DrawMenuTextLeft(renderer,font,FitTail(font,mod.description+" "+overrideTags,286),
+                row.x+12,row.y+22,{139,170,198,255});
             DrawSmallButton(renderer,font,{row.x+row.w-100,row.y+4,88,30},mod.enabled?"ENABLED":"DISABLED");
         }
         DrawSmallButton(renderer,font,{cx-205,cy+160,110,30},"PREVIOUS");

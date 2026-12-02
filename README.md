@@ -1,4 +1,4 @@
-# Portable Solar System — v9.5
+# Portable Solar System — v9.9 Milestone 3
 
 Cross-platform C++11 / SDL2 solar-system exploration game, with a modular source tree.
 
@@ -56,15 +56,17 @@ SDL2_image has been removed; no extra image, OBJ or audio development package is
 │   ├── README.md
 │   └── libs_impl.cpp
 ├── assets/audio/
-│   ├── music_space.ogg (or .wav / .mp3)
-│   └── sfx_{laser,explosion,boost,scan,ui_click}.wav
+│   ├── music/{music_space.ogg|.wav|.mp3}
+│   └── sfx/{sfx_laser,sfx_explosion,sfx_boost,sfx_scan,sfx_ui_click}.wav
 ├── mods/
 │   ├── default/models/
 │   ├── default/textures/
 │   ├── custom/
 │   └── example_solar_mod/
 │       ├── mod.ini
+│       ├── README.txt
 │       ├── models/enemy.obj
+│       ├── textures/
 │       └── audio/{music,sfx}/
 ├── include/solar_system/
 └── src/
@@ -153,48 +155,54 @@ OBJ meshes use standard vertices, optional normals and UVs. Sphere models should
 at the origin, radius 1, with equirectangular UVs. Ship/enemy noses point along local `-Z`.
 
 Folders directly under `mods/` become entries in the Main Menu and Pause Menu **Mods**
-screen when they contain a `mod.ini` manifest. Supported keys are `id`, `name`, `version`,
-and `description`. Enabled add-ons are searched before the legacy `custom/` and `default/`
+screen as long as they are folders directly under `mods/` (the reserved `custom/` and
+`default/` asset tiers are ignored). An optional `mod.ini` can set `id`, `name`, `version`,
+and `description`; without it, the folder name is used. Enabled add-ons are searched before the legacy `custom/` and `default/`
 asset tiers; enable states persist between launches. **Reload Mods** rescans the folders and
 reinitializes the renderer's asset set. See `mods/example_solar_mod/` for a working
 enemy-model override and the planned v9.9 audio-pack directory layout.
 
-## Optional audio files
+## Optional audio files and mod overrides
 
-All five sound effects and the music file are optional. The loader checks the executable's
-`assets/audio/` folder. If an external file is missing or cannot be decoded, v9.8 creates a
-procedural PCM-WAV synth fallback in the per-user application-data directory.
+Default audio is loaded from the copied `assets/audio/` tree. Every file is optional:
+when a file is absent or cannot be decoded, the built-in procedural PCM synth is used.
 
-| Exact filename | Supported extension / format | Purpose |
+| Exact file | Format | Default path |
 |---|---|---|
-| `music_space.ogg` | OGG Vorbis | Looping space ambience (preferred) |
-| `music_space.wav` | WAV | Looping space ambience |
-| `music_space.mp3` | MP3 | Looping space ambience |
-| `sfx_laser.wav` | WAV | Player laser |
-| `sfx_explosion.wav` | WAV | Collision / impact |
-| `sfx_boost.wav` | WAV | Engine boost |
-| `sfx_scan.wav` | WAV | Moon scan |
-| `sfx_ui_click.wav` | WAV | Menu and UI clicks |
+| `music_space.ogg` | OGG Vorbis | `assets/audio/music/` |
+| `music_space.wav` | WAV | `assets/audio/music/` |
+| `music_space.mp3` | MP3 | `assets/audio/music/` |
+| `sfx_laser.wav` | WAV | `assets/audio/sfx/` |
+| `sfx_explosion.wav` | WAV | `assets/audio/sfx/` |
+| `sfx_boost.wav` | WAV | `assets/audio/sfx/` |
+| `sfx_scan.wav` | WAV | `assets/audio/sfx/` |
+| `sfx_ui_click.wav` | WAV | `assets/audio/sfx/` |
 
-No audio assets are required to launch the game. Music formats are tried in the order OGG,
-WAV, MP3. Sound effects use the exact WAV filenames listed above.
+Enabled mods can provide these same names under `mods/<mod_name>/audio/music/` or
+`mods/<mod_name>/audio/sfx/`. Mod files are checked before the default assets, in the
+mod manager's displayed discovery order. Each missing effect falls through independently.
+
+The project already copies `assets/` and `mods/` beside the executable during the CMake
+build, so the included default music and effects are available without manual copying.
 
 ## Controls
 
 | Input | Action |
 |---|---|
-| Left-drag | Orbit camera around current ship/body target |
-| Mouse wheel | Zoom |
+| Left-drag | Orbit camera around current ship/body target; in Galaxy View orbit the galaxy |
+| Mouse wheel | Zoom; in Galaxy View zoom the galaxy |
 | Click planet / Sun | Plot a safe route and navigate |
 | Zoom in, then click a moon | Navigate to parent planet's outer ring and scan |
-| Click enemy | Select target |
-| `F` | Existing in-game action |
+| Enemy targeting | Automatically lock the nearest active enemy in range |
+| Hold `F` | Fire continuously at the upgraded weapon fire rate |
 | Right mouse + move | Manually steer ship |
 | `T` | Toggle 0.06x slow motion |
 | `B` | 8x boost for 1.35 seconds; 10-second cooldown |
 | `C` | Recenter the active camera target |
 | `P` | Toggle autopilot |
 | `J` | Cosmic Journal |
+| `G` | 3D Spiral Galaxy View |
+| `U` | Coin Upgrade Shop |
 | `H` | Flight manual |
 | `O` | Toggle planetary/lunar orbital motion |
 | `Space` | Pause |
@@ -203,7 +211,7 @@ WAV, MP3. Sound effects use the exact WAV filenames listed above.
 
 ## Save data and diagnostics
 
-Progress saves score, coins, discovery flags and Journal entries in SDL's per-user data
+Progress saves score, coins, all four upgrade levels, discovery flags and Journal entries in SDL's per-user data
 folder. Ship/camera position is reset on load. Every 30 seconds diagnostics append a summary
 to `diagnostics.log` and autosave progression.
 

@@ -14,6 +14,9 @@ struct ModInfo {
     std::string folder;
     std::string path;
     bool enabled;
+    bool overridesAudio;
+    bool overridesTextures;
+    bool overridesModels;
 };
 
 void InitializeModManager();

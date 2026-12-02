@@ -184,6 +184,7 @@ void AwardDestinationDiscovery(int destinationIndex) {
     rewardClaimed[rewardIndex] = true;
     const int points = destinationIndex == -1 ? 3 : 1;
     score += points;
+    coins += points;
     const std::string objectName = DestinationName(destinationIndex);
     journalEntries.push_back(objectName + "  |  +" + std::to_string(points) +
                              (points == 1 ? " point" : " points"));

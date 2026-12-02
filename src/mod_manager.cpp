@@ -74,6 +74,17 @@ std::vector<std::string> ChildDirectories(const std::string& root) {
     return result;
 }
 
+bool DirectoryExists(const std::string& path) {
+#ifdef _WIN32
+    const DWORD attributes = GetFileAttributesA(path.c_str());
+    return attributes != INVALID_FILE_ATTRIBUTES &&
+           (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+#else
+    struct stat info;
+    return stat(path.c_str(), &info) == 0 && S_ISDIR(info.st_mode);
+#endif
+}
+
 std::string SettingsPath() {
     char* directory = SDL_GetPrefPath("PortableSolarSystem", "SolarSystem");
     if (directory == nullptr) return "mods_enabled.cfg";
@@ -108,9 +119,11 @@ void ReloadModManager() {
     for (const std::string& root : ModRoots()) {
         for (const std::string& folder : ChildDirectories(root)) {
             const std::string path = root + folder;
+            if (folder == "custom" || folder == "default") continue;
             std::ifstream manifest((path + "/mod.ini").c_str());
-            if (!manifest.good()) continue; // custom/ and default/ are legacy asset tiers.
 
+            // A manifest is optional: any non-reserved folder under mods/ is
+            // discoverable. Without mod.ini, the folder name is used as its ID/name.
             ModInfo mod;
             mod.id = folder;
             mod.name = folder;
@@ -119,6 +132,9 @@ void ReloadModManager() {
             mod.folder = folder;
             mod.path = path;
             mod.enabled = true;
+            mod.overridesAudio = DirectoryExists(path + "/audio");
+            mod.overridesTextures = DirectoryExists(path + "/textures");
+            mod.overridesModels = DirectoryExists(path + "/models");
             std::string line;
             while (std::getline(manifest, line)) {
                 const std::size_t split = line.find('=');

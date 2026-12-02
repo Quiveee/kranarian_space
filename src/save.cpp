@@ -1,6 +1,7 @@
 #include "solar_system/save.h"
 #include "solar_system/combat.h"
 #include "solar_system/navigation.h"
+#include <algorithm>
 #include <fstream>
 #include <string>
 
@@ -60,7 +61,9 @@ void ResetWorldForFreshSession() {
 bool SaveGame() {
     std::ofstream out(SavePath().c_str(), std::ios::out | std::ios::trunc);
     if (!out) return false;
-    out << "SOLAR_SYSTEM_SAVE 1\n" << score << '\n' << coins << '\n';
+    out << "SOLAR_SYSTEM_SAVE 2\n" << score << '\n' << coins << '\n';
+    out << engineUpgradeLevel << ' ' << weaponUpgradeLevel << ' '
+        << laserUpgradeLevel << ' ' << targetLockUpgradeLevel << '\n';
     for (int i = 0; i < DISCOVERY_COUNT; ++i) out << (rewardClaimed[i] ? '1' : '0');
     out << '\n' << journalEntries.size() << '\n';
     for (const std::string& entry : journalEntries) {
@@ -79,8 +82,12 @@ bool LoadGame() {
     int version = 0;
     int loadedScore = 0;
     int loadedCoins = 0;
-    if (!(in >> magic >> version) || magic != "SOLAR_SYSTEM_SAVE" || version != 1) return false;
+    if (!(in >> magic >> version) || magic != "SOLAR_SYSTEM_SAVE" ||
+        (version != 1 && version != 2)) return false;
     if (!(in >> loadedScore >> loadedCoins)) return false;
+    int loadedEngine = 0, loadedWeapon = 0, loadedLaser = 0, loadedScanner = 0;
+    if (version >= 2 &&
+        !(in >> loadedEngine >> loadedWeapon >> loadedLaser >> loadedScanner)) return false;
     std::string flags;
     if (!(in >> flags) || flags.size() != DISCOVERY_COUNT) return false;
     std::size_t count = 0;
@@ -94,6 +101,14 @@ bool LoadGame() {
     }
     score = std::max(0, loadedScore);
     coins = std::max(0, loadedCoins);
+    engineUpgradeLevel = std::max(0, std::min(5, loadedEngine));
+    weaponUpgradeLevel = std::max(0, std::min(5, loadedWeapon));
+    laserUpgradeLevel = std::max(0, std::min(5, loadedLaser));
+    targetLockUpgradeLevel = std::max(0, std::min(5, loadedScanner));
+    engineSpeedMultiplier = 1.0 + 0.12 * engineUpgradeLevel;
+    weaponFireRateMultiplier = 1.0 + 0.20 * weaponUpgradeLevel;
+    laserProjectileLifetime = LASER_PROJECTILE_LIFETIME * (1.0 + 0.25 * laserUpgradeLevel);
+    enemyAutoLockRange = 160.0 * (1.0 + 0.20 * targetLockUpgradeLevel);
     for (int i = 0; i < DISCOVERY_COUNT; ++i) rewardClaimed[i] = flags[static_cast<std::size_t>(i)] == '1';
     journalEntries.swap(loadedJournal);
     hasSavedGame = true;
@@ -106,6 +121,11 @@ bool LoadGame() {
 void StartNewGame() {
     score = 0;
     coins = 0;
+    engineUpgradeLevel = weaponUpgradeLevel = laserUpgradeLevel = targetLockUpgradeLevel = 0;
+    engineSpeedMultiplier = 1.0;
+    weaponFireRateMultiplier = 1.0;
+    laserProjectileLifetime = LASER_PROJECTILE_LIFETIME;
+    enemyAutoLockRange = 160.0;
     for (int i = 0; i < DISCOVERY_COUNT; ++i) rewardClaimed[i] = false;
     journalEntries.clear();
     hasActiveSession = true;

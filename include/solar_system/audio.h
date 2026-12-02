@@ -4,6 +4,7 @@
 namespace solar {
 enum class SoundEffect { Discovery, Scan, Impact, EngineBoost, Laser, UiClick };
 bool InitializeAudio();
+void ReloadAudioAssets();
 void ShutdownAudio();
 void SetAudioVolumes(double music, double sfx);
 void SaveAudioSettings();

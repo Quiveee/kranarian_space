@@ -275,6 +275,39 @@ void DrawMeteor(SDL_Renderer* renderer, const Meteor& meteor, int width, int hei
 }
 
 
+void DrawSaturnRingSegment(SDL_Renderer* renderer, int segment, int band,
+                             int width, int height) {
+    if (segment < 0 || segment >= 144 || band < 0 || band >= 3) return;
+    const WorldPoint center = PlanetWorldPosition(5);
+    const double ringBands[3][2] = {{20.0, 25.0}, {27.0, 32.0}, {34.0, 40.0}};
+    const double a0 = 2.0 * PI * segment / 144.0;
+    const double a1 = 2.0 * PI * (segment + 1) / 144.0;
+    const double outer = ringBands[band][1];
+    const double inner = ringBands[band][0];
+    const WorldPoint3 outerA = {center.x + std::cos(a0) * outer,
+        1.2 + std::sin(a0) * outer * 0.045, center.z + std::sin(a0) * outer};
+    const WorldPoint3 outerB = {center.x + std::cos(a1) * outer,
+        1.2 + std::sin(a1) * outer * 0.045, center.z + std::sin(a1) * outer};
+    const WorldPoint3 innerA = {center.x + std::cos(a0) * inner,
+        1.2 + std::sin(a0) * inner * 0.045, center.z + std::sin(a0) * inner};
+    const WorldPoint3 innerB = {center.x + std::cos(a1) * inner,
+        1.2 + std::sin(a1) * inner * 0.045, center.z + std::sin(a1) * inner};
+    const Point a = World3ToScreenPoint(outerA, width, height);
+    const Point b = World3ToScreenPoint(outerB, width, height);
+    const Point c = World3ToScreenPoint(innerA, width, height);
+    const Point d = World3ToScreenPoint(innerB, width, height);
+
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, band == 1 ? 218 : 187,
+        band == 1 ? 194 : 158, band == 1 ? 145 : 111,
+        static_cast<Uint8>(band == 1 ? 175 : 125));
+    SDL_RenderDrawLine(renderer, a.x, a.y, b.x, b.y);
+    SDL_SetRenderDrawColor(renderer, 91, 77, 64,
+        static_cast<Uint8>((band == 1 ? 175 : 125) * 0.65));
+    SDL_RenderDrawLine(renderer, c.x, c.y, d.x, d.y);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
+
 void DrawSaturnRings(SDL_Renderer* renderer, int width, int height) {
     const WorldPoint center = PlanetWorldPosition(5);
     const double ringBands[3][2] = {{20.0, 25.0}, {27.0, 32.0}, {34.0, 40.0}};

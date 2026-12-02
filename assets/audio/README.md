@@ -1,31 +1,36 @@
-# Optional audio assets (miniaudio)
+# Default audio assets and override priority
 
-Place optional files directly in `assets/audio/` beside the executable. No audio files are
-required. Missing or undecodable files fall back to the built-in procedural PCM synth.
+Default audio files live under this folder and are copied to the build output by CMake.
 
 ## Music
 
-The loader tries these names in order and uses the first supported file it can decode:
+The loader checks enabled mods first, then this folder, in the order below:
 
-- `music_space.ogg` — OGG Vorbis
-- `music_space.wav` — WAV
-- `music_space.mp3` — MP3
+- `music/music_space.ogg` — OGG Vorbis
+- `music/music_space.wav` — WAV
+- `music/music_space.mp3` — MP3
 
 ## Sound effects
 
-All effects are optional WAV files:
+Each effect is resolved independently from enabled mods, then from `sfx/`:
 
-- `sfx_laser.wav` — player laser
-- `sfx_explosion.wav` — collision / impact
-- `sfx_boost.wav` — engine boost
-- `sfx_scan.wav` — moon scan
-- `sfx_ui_click.wav` — menu and UI clicks
+- `sfx/sfx_laser.wav` — player laser
+- `sfx/sfx_explosion.wav` — collision / impact
+- `sfx/sfx_boost.wav` — engine boost
+- `sfx/sfx_scan.wav` — moon scan
+- `sfx/sfx_ui_click.wav` — menu and UI clicks
 
-If a file is missing or cannot be decoded, a procedural PCM-WAV cue is generated in the
-per-user application-data directory. Music and SFX volume settings persist there as well.
+## Mod override folders
 
-## v9.9 mod-pack layout
+An enabled mod can override only the audio it supplies:
 
-The sample add-on reserves `mods/example_solar_mod/audio/music/` and
-`mods/example_solar_mod/audio/sfx/` for the future per-mod audio-pack resolver. In v9.8
-the active audio loader reads the root-level `assets/audio/` names above.
+- `mods/<mod_name>/audio/music/music_space.ogg` (or WAV / MP3)
+- `mods/<mod_name>/audio/sfx/sfx_laser.wav`
+- `mods/<mod_name>/audio/sfx/sfx_explosion.wav`
+- `mods/<mod_name>/audio/sfx/sfx_boost.wav`
+- `mods/<mod_name>/audio/sfx/sfx_scan.wav`
+- `mods/<mod_name>/audio/sfx/sfx_ui_click.wav`
+
+A missing or undecodable file falls through to the next enabled mod, then the built-in
+default asset. If no usable file exists, a procedural PCM synth fallback is used. Use the
+in-game Mods manager to enable/disable add-ons and reload their assets and audio.

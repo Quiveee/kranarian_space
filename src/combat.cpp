@@ -73,6 +73,37 @@ void SelectEnemyTarget(int enemyIndex) {
     routeStatus = "Enemy locked - line up and press F to fire";
 }
 
+void UpdateAutomaticEnemyLock() {
+    if (shipHealth <= 0 || screenState != ScreenState::Playing || isPaused) {
+        lockedEnemyIndex = -1;
+        return;
+    }
+
+    const double rangeSquared = enemyAutoLockRange * enemyAutoLockRange;
+    double nearestSquared = rangeSquared;
+    int nearestIndex = -1;
+    for (std::size_t i = 0; i < enemyShips.size(); ++i) {
+        const EnemyShip& enemy = enemyShips[i];
+        if (!enemy.active) continue;
+        const double dx = enemy.position.x - shipPosition.x;
+        const double dz = enemy.position.z - shipPosition.z;
+        const double distanceSquared = dx * dx + dz * dz;
+        if (distanceSquared <= nearestSquared) {
+            nearestSquared = distanceSquared;
+            nearestIndex = static_cast<int>(i);
+        }
+    }
+
+    if (nearestIndex != lockedEnemyIndex) {
+        lockedEnemyIndex = nearestIndex;
+        if (nearestIndex >= 0)
+            routeStatus = "Auto-lock: " + std::to_string(static_cast<int>(std::sqrt(nearestSquared))) +
+                          " units - hold F to fire";
+        else if (lockedEnemyIndex < 0)
+            routeStatus = "Target lock released";
+    }
+}
+
 void UpdateEnemyAim(double realDeltaSeconds) {
     if (shipHealth <= 0 || lockedEnemyIndex < 0 || lockedEnemyIndex >= static_cast<int>(enemyShips.size())) return;
     const EnemyShip& target = enemyShips[static_cast<std::size_t>(lockedEnemyIndex)];

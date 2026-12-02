@@ -8,5 +8,6 @@ void UpdateEnemyShips(double realDeltaSeconds, double simulationDelta);
 void UpdateProjectiles(double realDeltaSeconds, double simulationDelta);
 void SelectEnemyTarget(int enemyIndex);
 void UpdateEnemyAim(double realDeltaSeconds);
+void UpdateAutomaticEnemyLock();
 }
 #endif

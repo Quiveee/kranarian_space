@@ -36,6 +36,7 @@ void DrawSpaceship(SDL_Renderer* renderer, SDL_Texture* glowTexture,
 WorldPoint3 MeteorWorldPosition(const Meteor& meteor);
 void DrawMeteor(SDL_Renderer* renderer, const Meteor& meteor, int width, int height);
 void DrawSaturnRings(SDL_Renderer* renderer, int width, int height);
+void DrawSaturnRingSegment(SDL_Renderer* renderer, int segment, int band, int width, int height);
 void DrawEnemyShip(SDL_Renderer* renderer, const EnemyShip& enemy,
                    const ObjModel& model, SDL_Texture* texture, int width, int height);
 void DrawLaserProjectiles(SDL_Renderer* renderer,

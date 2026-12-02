@@ -219,9 +219,13 @@ int main(int, char**) {
                     break;
 
                 case SDL_MOUSEWHEEL: {
-                    if (screenState != ScreenState::Playing) break;
                     int wheelY = event.wheel.y;
                     if (event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) wheelY = -wheelY;
+                    if (IsSystemOverlayOpen()) {
+                        HandleGalaxyWheel(wheelY);
+                        break;
+                    }
+                    if (screenState != ScreenState::Playing) break;
                     if (wheelY > 0) targetZoom *= std::pow(1.15, wheelY);
                     else if (wheelY < 0) targetZoom /= std::pow(1.15, -wheelY);
                     targetZoom = std::max(0.22, std::min(6.0, targetZoom));
@@ -247,7 +251,8 @@ int main(int, char**) {
                                 event.button.x, event.button.y, overlayMouse.x, overlayMouse.y);
                             int overlayW = 1, overlayH = 1;
                             SDL_GetRendererOutputSize(renderer, &overlayW, &overlayH);
-                            HandleSystemOverlayClick(overlayMouse.x, overlayMouse.y, overlayW, overlayH);
+                            BeginGalaxyPointer(overlayMouse.x, overlayMouse.y, overlayW, overlayH);
+                            SDL_CaptureMouse(SDL_TRUE);
                         }
                         break;
                     }
@@ -307,6 +312,10 @@ int main(int, char**) {
                         SDL_GetRendererOutputSize(renderer, &renderW, &renderH);
                         HandleMenuMouseMove(renderX, renderY, renderW);
                     }
+                    if (IsSystemOverlayOpen()) {
+                        MoveGalaxyPointer(renderX, renderY);
+                        break;
+                    }
                     if (screenState != ScreenState::Playing) break;
                     if (isDragging) {
                         int dx = event.motion.xrel;
@@ -326,7 +335,7 @@ int main(int, char**) {
                         cameraYaw -= dx * 0.003;
                         cameraPitch -= dy * 0.003;
                         cameraYaw = std::fmod(cameraYaw, 2.0 * PI);
-                        cameraPitch = std::max(-1.48, std::min(1.48, cameraPitch));
+                        cameraPitch = std::max(-1.30, std::min(1.30, cameraPitch));
                         if (cameraFollowShip) cameraShipYawOffset -= dx * 0.003;
                     }
                     if (isGuidingShip) {
@@ -341,6 +350,16 @@ int main(int, char**) {
                     break;
 
                 case SDL_MOUSEBUTTONUP:
+                    if (event.button.button == SDL_BUTTON_LEFT && IsSystemOverlayOpen()) {
+                        Point overlayMouse;
+                        ConvertWindowToRenderCoordinates(window, renderer,
+                            event.button.x, event.button.y, overlayMouse.x, overlayMouse.y);
+                        int overlayW = 1, overlayH = 1;
+                        SDL_GetRendererOutputSize(renderer, &overlayW, &overlayH);
+                        EndGalaxyPointer(overlayMouse.x, overlayMouse.y, overlayW, overlayH);
+                        SDL_CaptureMouse(SDL_FALSE);
+                        break;
+                    }
                     if (event.button.button == SDL_BUTTON_LEFT) {
                         EndMenuMouseInteraction();
                         if (isDragging) {
@@ -409,6 +428,7 @@ int main(int, char**) {
         if (ConsumeModAssetsReloadRequest()) {
             DestroyRenderAssets(renderAssets);
             InitializeRenderAssets(renderer, renderAssets);
+            ReloadAudioAssets();
         }
 
         const bool gameRunning = screenState == ScreenState::Playing && !isPaused;
@@ -447,9 +467,13 @@ int main(int, char**) {
 
             UpdateSystemStars(orbitMotionEnabled ? simulationDelta : 0.0);   // NEW
             UpdateEnemyShips(deltaSeconds, simulationDelta);
+            UpdateAutomaticEnemyLock();
             UpdateEnemyAim(deltaSeconds);
             UpdateProjectiles(deltaSeconds, simulationDelta);
             weaponCooldown = std::max(0.0, weaponCooldown - deltaSeconds);
+            const Uint8* keyboardState = SDL_GetKeyboardState(nullptr);
+            if (keyboardState != nullptr && keyboardState[SDL_SCANCODE_F])
+                FirePlayerWeapon();
             UpdateShipBoost(deltaSeconds);
             if (shipHealth > 0 && autopilotEnabled) UpdateAutopilotTarget(deltaSeconds);
 
@@ -487,7 +511,7 @@ int main(int, char**) {
             }
             if (orbitingDestination && IsMoonDestination(routePlanetIndex)) UpdateMoonScan(deltaSeconds);
 
-            if (shipTrail.empty()) shipTrail.push_back({shipPosition.x, shipPosition.z, 60.0, 60.0});
+            if (shipTrail.empty()) shipTrail.push_back({shipPosition.x, shipPosition.z, 0.8, 0.8});
             else {
                 const double tx = shipPosition.x - shipTrail.back().x;
                 const double tz = shipPosition.z - shipTrail.back().z;
@@ -499,7 +523,7 @@ int main(int, char**) {
             }
             for (TrailPoint& point : shipTrail) point.life -= deltaSeconds;
             while (!shipTrail.empty() && shipTrail.front().life <= 0.0) shipTrail.pop_front();
-            while (shipTrail.size() > 3000) shipTrail.pop_front();
+            while (shipTrail.size() > 900) shipTrail.pop_front();
             for (Particle& particle : collisionParticles) {
                 particle.life -= deltaSeconds;
                 particle.x += particle.vx * deltaSeconds;

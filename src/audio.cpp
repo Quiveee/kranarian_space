@@ -1,4 +1,5 @@
 #include "solar_system/audio.h"
+#include "solar_system/mod_manager.h"
 #include "miniaudio.h"
 #include <algorithm>
 #include <array>
@@ -6,6 +7,7 @@
 #include <cstdint>
 #include <fstream>
 #include <string>
+#include <vector>
 
 namespace solar {
 namespace {
@@ -184,6 +186,93 @@ bool LoadMusicFromPath(const std::string& path) {
         MA_SOUND_FLAG_STREAM, nullptr, nullptr, &gAudio.music) == MA_SUCCESS;
 }
 
+std::vector<std::string> MusicCandidates() {
+    const char* names[] = {"music_space.ogg", "music_space.wav", "music_space.mp3"};
+    std::vector<std::string> candidates;
+    const std::vector<std::string> enabledMods = GetEnabledModPaths();
+    for (const std::string& modPath : enabledMods) {
+        for (const char* name : names) {
+            const std::string path = modPath + "/audio/music/" + name;
+            if (FileExists(path)) candidates.push_back(path);
+        }
+    }
+    for (const char* name : names) {
+        const std::string path = AssetPath(std::string("assets/audio/music/") + name);
+        if (FileExists(path)) candidates.push_back(path);
+    }
+    // Backward compatibility with early v9.8 flat-root audio drops.
+    for (const char* name : names) {
+        const std::string path = AssetPath(std::string("assets/audio/") + name);
+        if (FileExists(path)) candidates.push_back(path);
+    }
+    return candidates;
+}
+
+std::vector<std::string> EffectCandidates(const char* filename) {
+    std::vector<std::string> candidates;
+    if (filename == nullptr) return candidates;
+    const std::vector<std::string> enabledMods = GetEnabledModPaths();
+    for (const std::string& modPath : enabledMods) {
+        const std::string path = modPath + "/audio/sfx/" + filename;
+        if (FileExists(path)) candidates.push_back(path);
+    }
+    const std::string defaultPath = AssetPath(std::string("assets/audio/sfx/") + filename);
+    if (FileExists(defaultPath)) candidates.push_back(defaultPath);
+    const std::string legacyPath = AssetPath(std::string("assets/audio/") + filename);
+    if (FileExists(legacyPath)) candidates.push_back(legacyPath);
+    return candidates;
+}
+
+void ReleaseAudioAssets() {
+    if (gAudio.musicInitialized) {
+        ma_sound_stop(&gAudio.music);
+        ma_sound_uninit(&gAudio.music);
+        gAudio.musicInitialized = false;
+    }
+    for (Voice& voice : gAudio.voices) {
+        if (voice.initialized) {
+            ma_sound_stop(&voice.sound);
+            ma_sound_uninit(&voice.sound);
+            voice.initialized = false;
+        }
+    }
+}
+
+void LoadAudioAssets() {
+    for (const std::string& path : MusicCandidates()) {
+        if (LoadMusicFromPath(path)) {
+            gAudio.musicInitialized = true;
+            break;
+        }
+    }
+    if (!gAudio.musicInitialized) {
+        const std::string fallback = EnsureProceduralMusic();
+        if (LoadMusicFromPath(fallback)) gAudio.musicInitialized = true;
+    }
+    if (gAudio.musicInitialized) ma_sound_set_looping(&gAudio.music, MA_TRUE);
+
+    for (std::size_t effect = 0; effect < EFFECT_COUNT; ++effect) {
+        const std::vector<std::string> candidates = EffectCandidates(EffectFileName(effect));
+        const std::string fallback = EnsureProceduralEffect(effect);
+        for (std::size_t voiceIndex = 0; voiceIndex < VOICES_PER_EFFECT; ++voiceIndex) {
+            Voice& voice = gAudio.voices[effect * VOICES_PER_EFFECT + voiceIndex];
+            bool loaded = false;
+            for (const std::string& path : candidates) {
+                if (ma_sound_init_from_file(&gAudio.engine, path.c_str(),
+                        MA_SOUND_FLAG_DECODE, nullptr, nullptr, &voice.sound) == MA_SUCCESS) {
+                    voice.initialized = true;
+                    loaded = true;
+                    break;
+                }
+            }
+            if (!loaded && ma_sound_init_from_file(&gAudio.engine, fallback.c_str(),
+                    MA_SOUND_FLAG_DECODE, nullptr, nullptr, &voice.sound) == MA_SUCCESS) {
+                voice.initialized = true;
+            }
+        }
+    }
+}
+
 void ApplyVolumes() {
     if (!gAudio.engineInitialized) return;
     if (gAudio.musicInitialized)
@@ -203,45 +292,17 @@ bool InitializeAudio() {
         return false;
     }
     gAudio.engineInitialized = true;
-
-    const char* musicNames[] = {"music_space.ogg", "music_space.wav", "music_space.mp3"};
-    for (const char* name : musicNames) {
-        const std::string path = AssetPath(std::string("assets/audio/") + name);
-        if (FileExists(path) && LoadMusicFromPath(path)) {
-            gAudio.musicInitialized = true;
-            break;
-        }
-    }
-    if (!gAudio.musicInitialized) {
-        const std::string fallback = EnsureProceduralMusic();
-        if (LoadMusicFromPath(fallback)) gAudio.musicInitialized = true;
-    }
-    if (gAudio.musicInitialized) ma_sound_set_looping(&gAudio.music, MA_TRUE);
-
-    for (std::size_t effect = 0; effect < EFFECT_COUNT; ++effect) {
-        const char* fileName = EffectFileName(effect);
-        const std::string externalPath = fileName != nullptr
-            ? AssetPath(std::string("assets/audio/") + fileName) : std::string();
-        const bool externalExists = !externalPath.empty() && FileExists(externalPath);
-        const std::string selectedPath = externalExists
-            ? externalPath : EnsureProceduralEffect(effect);
-
-        for (std::size_t voiceIndex = 0; voiceIndex < VOICES_PER_EFFECT; ++voiceIndex) {
-            Voice& voice = gAudio.voices[effect * VOICES_PER_EFFECT + voiceIndex];
-            if (ma_sound_init_from_file(&gAudio.engine, selectedPath.c_str(),
-                    MA_SOUND_FLAG_DECODE, nullptr, nullptr, &voice.sound) == MA_SUCCESS) {
-                voice.initialized = true;
-            } else if (externalExists) {
-                const std::string fallback = EnsureProceduralEffect(effect);
-                if (ma_sound_init_from_file(&gAudio.engine, fallback.c_str(),
-                        MA_SOUND_FLAG_DECODE, nullptr, nullptr, &voice.sound) == MA_SUCCESS)
-                    voice.initialized = true;
-            }
-        }
-    }
-
+    LoadAudioAssets();
     ApplyVolumes();
     return true;
+}
+
+void ReloadAudioAssets() {
+    if (!gAudio.engineInitialized) return;
+    ReleaseAudioAssets();
+    LoadAudioAssets();
+    ApplyVolumes();
+    PlayMusic();
 }
 
 void SaveAudioSettings() {
@@ -252,17 +313,7 @@ void SaveAudioSettings() {
 void ShutdownAudio() {
     SaveAudioSettings();
     if (gAudio.engineInitialized) {
-        if (gAudio.musicInitialized) {
-            ma_sound_stop(&gAudio.music);
-            ma_sound_uninit(&gAudio.music);
-        }
-        for (Voice& voice : gAudio.voices) {
-            if (voice.initialized) {
-                ma_sound_stop(&voice.sound);
-                ma_sound_uninit(&voice.sound);
-                voice.initialized = false;
-            }
-        }
+        ReleaseAudioAssets();
         ma_engine_uninit(&gAudio.engine);
     }
     gAudio.musicInitialized = false;

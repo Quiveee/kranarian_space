@@ -32,6 +32,10 @@ void DestroyMenuCaches();
 // System selector (main-menu field + in-game G overlay)
 void ToggleSystemOverlay();
 void UpdateGalaxyTransition(double deltaSeconds);
+void BeginGalaxyPointer(int x, int y, int width, int height);
+void MoveGalaxyPointer(int x, int y);
+void EndGalaxyPointer(int x, int y, int width, int height);
+void HandleGalaxyWheel(int wheelY);
 bool IsSystemOverlayOpen();
 bool SystemInputCapturesKeyboard();
 bool HandleSystemKeyDown(SDL_Keycode key, Uint16 mod, bool isRepeat); // true = consumed

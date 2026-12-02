@@ -24,7 +24,7 @@ double PerspectiveFactor(double depth) {
     // near-zero point (or make it balloon) when the camera crossed certain
     // angles. A gently bounded depth cue keeps the whole system stable.
     const double p = 1.0 + depth / 2600.0;
-    return std::max(0.72, std::min(1.32, p));
+    return std::max(0.82, std::min(1.18, p));
 }
 
 ProjectedPoint ProjectWorld3DPrecise(const WorldPoint3& world,
