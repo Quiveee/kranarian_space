@@ -606,12 +606,13 @@ int main(int, char**) {
                         std::min(maxTurnChange, requestedTurnChange));
 
                     double turnStep = shipTurnRate * simulationDelta;
-                    if (std::abs(turnStep) > absHeadingError) turnStep = headingError;
+                    const bool reachesTargetHeading = std::abs(turnStep) > absHeadingError;
+                    if (reachesTargetHeading) turnStep = headingError;
                     shipHeading = std::atan2(
                         std::sin(shipHeading + turnStep),
                         std::cos(shipHeading + turnStep));
-                    shipTurnRate = simulationDelta > 1e-9
-                        ? turnStep / simulationDelta : 0.0;
+                    shipTurnRate = reachesTargetHeading ? 0.0 :
+                        (simulationDelta > 1e-9 ? turnStep / simulationDelta : 0.0);
 
                     // Keep a quarter-thrust arc while the nose swings through a
                     // wide correction; never let cos(angleError) zero the engine
