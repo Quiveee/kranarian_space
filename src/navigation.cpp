@@ -23,7 +23,8 @@ double MaxMoonOrbitForPlanet(int planetIndex) {
     return largest;
 }
 double SafeOrbitRadiusForDestination(int destinationIndex) {
-    if (destinationIndex == -1) return 82.0;
+    if (destinationIndex == -1)
+        return std::max(82.0, currentSystem.centralClearance + 40.0);
     const int parent = DestinationParentPlanet(destinationIndex);
     if (parent >= 0 && parent < activePlanetCount)
         return planets[parent].baseSize + MaxMoonOrbitForPlanet(parent) + 40.0;
@@ -101,15 +102,10 @@ WorldPoint PredictPlanetPosition(int planetIndex, double timeAhead) {
 void PredictRouteDestination(int destinationIndex, double timeAhead,
                              WorldPoint& destination, WorldPoint& orbitCenter) {
     if (destinationIndex == -1) {
-        if (currentSystem.binary && currentSystem.starCount > 0) {
-            const StarBody& star = currentSystem.stars[0];
-            const double angle = currentSystem.binaryAngle +
-                currentSystem.binarySpeed * timeAhead * 60.0 + star.phase;
-            destination = {star.orbitRadius * std::cos(angle),
-                           star.orbitRadius * std::sin(angle)};
-        } else {
-            destination = {0.0, 0.0};
-        }
+        // Both visible stars select the same central destination. For binary
+        // systems this is the stationary barycentre; the moving components
+        // are handled by the system's enlarged central-clearance region.
+        destination = {0.0, 0.0};
         orbitCenter = destination;
         return;
     }
