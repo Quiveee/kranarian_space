@@ -915,6 +915,7 @@ void UpdateGuidedMissiles(double realDeltaSeconds) {
                         : (hullDamage == 0
                             ? "Deflector shield absorbed enemy missile"
                             : "Enemy guided missile hit the ship");
+                    if (shipHealth <= 0) autopilotEnabled = false;
                     missile.active = false;
                     impacted = true;
                 }
