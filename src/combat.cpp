@@ -397,8 +397,27 @@ WorldPoint MissileTargetPosition(const GuidedMissile& missile,
     if (missile.variant == MissileVariant::Kr1B) {
         if (missile.targetIndex < 0 || missile.targetIndex >= activeMoonCount)
             return missile.position;
-        targetRadius = moons[missile.targetIndex].baseSize;
-        return MoonWorldPosition(missile.targetIndex);
+        const Moon& moon = moons[missile.targetIndex];
+        targetRadius = moon.baseSize;
+        const Planet& parent = planets[moon.parentPlanet];
+        const double dx = moon.orbitRadius * std::cos(moon.angle);
+        const double dz = moon.orbitRadius * std::sin(moon.angle);
+        const double distance = std::sqrt(
+            (parent.orbitRadius * std::cos(parent.angle) + dx - missile.position.x) *
+            (parent.orbitRadius * std::cos(parent.angle) + dx - missile.position.x) +
+            (parent.orbitRadius * std::sin(parent.angle) + dz - missile.position.z) *
+            (parent.orbitRadius * std::sin(parent.angle) + dz - missile.position.z));
+        const double eta = std::min(3.0, distance / std::max(1.0, missile.speed));
+        const double orbitalScale = ORBIT_BASE_TIME_SCALE *
+            (fastForwardOrbits ? 5.0 : 1.0);
+        const double parentAngle = parent.angle + parent.speed * eta * 60.0 * orbitalScale;
+        const double moonAngle = moon.angle + moon.speed * eta * 60.0 * orbitalScale;
+        return {
+            parent.orbitRadius * std::cos(parentAngle) +
+                moon.orbitRadius * std::cos(moonAngle),
+            parent.orbitRadius * std::sin(parentAngle) +
+                moon.orbitRadius * std::sin(moonAngle)
+        };
     }
     if (missile.targetIndex < 0 ||
         missile.targetIndex >= static_cast<int>(enemyShips.size()))
