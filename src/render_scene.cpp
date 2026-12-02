@@ -743,11 +743,13 @@ void DrawRadarSectorScope(SDL_Renderer* renderer, int width, int height) {
                 diamond[(i + 1) % 4].x, diamond[(i + 1) % 4].y);
     };
 
+    const bool enemyLockIndexValid = radarLockedType == RadarTargetType::EnemyShip &&
+        radarLockedIndex >= 0 &&
+        radarLockedIndex < static_cast<int>(enemyShips.size());
     for (const EnemyShip& enemy : enemyShips)
         if (enemy.active)
             drawContact(enemy.position,
-                radarLockedType == RadarTargetType::EnemyShip &&
-                radarLockedIndex >= 0 &&
+                enemyLockIndexValid &&
                 &enemy == &enemyShips[static_cast<std::size_t>(radarLockedIndex)]);
     for (int i = 0; i < activeMoonCount; ++i)
         drawContact(MoonWorldPosition(i),
