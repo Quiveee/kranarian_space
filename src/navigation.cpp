@@ -845,10 +845,14 @@ void UpdateAutopilotTarget(double realDeltaSeconds) {
 
     const double cruiseSpeed = CruiseSpeedPerSimulationSecond();
     const double minimumRadius = std::max(1.0, routeMinimumTurningRadius);
+    const double boostMultiplier = shipBoostTime > 0.0
+        ? SHIP_BOOST_MULTIPLIER * ionBoostMultiplier : 1.0;
+    const double warpMultiplier = warpCellTime > 0.0 ? 2.5 : 1.0;
+    const double physicalMinimumRadius = cruiseSpeed * boostMultiplier * warpMultiplier /
+        MaximumTurnRatePerSimulationSecond();
     const double effectiveSpeed = cruiseSpeed *
         std::max(0.08, std::min(1.0, autopilotThrottle));
-    const double effectiveRadius = minimumRadius *
-        std::max(0.20, std::min(1.0, autopilotThrottle));
+    const double effectiveRadius = minimumRadius;
     routeLookaheadDistance = std::max(55.0, std::min(260.0,
         std::max(effectiveRadius * 0.72, effectiveSpeed * 0.16)));
 
@@ -899,10 +903,12 @@ void UpdateAutopilotTarget(double realDeltaSeconds) {
 
     double targetThrottle = 1.0;
     if (std::isfinite(smallestCurveRadius)) {
-        // The route's curve radius is a speed limit: at a tighter curve the
-        // ship slows so v/omega never exceeds the available path curvature.
+        // Compare against the real-time v/omega limit before the 38-unit
+        // geometry cap. This makes the throttle fall enough to follow compact
+        // path arcs at stock tuning, and account for temporary boost/warp speed.
         targetThrottle = std::min(targetThrottle,
-            std::max(0.08, smallestCurveRadius / minimumRadius));
+            std::max(0.08, smallestCurveRadius /
+                std::max(minimumRadius, physicalMinimumRadius)));
     }
 
     const double steerDx = shipTarget.x - shipPosition.x;
