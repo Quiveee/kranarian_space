@@ -96,6 +96,8 @@ struct ArrivalEffect {
     double baseRadius;
     double life;
     double maxLife;
+    bool fiery = false;
+    bool seismic = false;
 };
 struct TrailPoint {
     double x;
