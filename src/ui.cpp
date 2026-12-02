@@ -749,8 +749,20 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         radarActive ? SDL_Color{113, 240, 177, 255} : SDL_Color{125, 157, 178, 220},
         15, 135);
     int missilesInFlight = 0;
-    for (const GuidedMissile& missile : guidedMissiles)
-        if (missile.active) ++missilesInFlight;
+    std::string missileTracking;
+    for (const GuidedMissile& missile : guidedMissiles) {
+        if (!missile.active) continue;
+        ++missilesInFlight;
+        if (missileTracking.empty()) {
+            if (missile.variant == MissileVariant::Kr1E)
+                missileTracking = "TRACKING ENEMY " +
+                    std::to_string(missile.targetIndex + 1);
+            else if (missile.targetIndex >= 0 &&
+                     missile.targetIndex < activeMoonCount)
+                missileTracking = std::string("TRACKING ") +
+                    moons[missile.targetIndex].name;
+        }
+    }
     const std::string eReload = kr1EAmmo < kr1EMaxAmmo
         ? "  (+" + std::to_string(static_cast<int>(std::ceil(kr1EReloadTimer))) + "s)"
         : "";
@@ -761,7 +773,8 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         "KR-1E " + std::to_string(kr1EAmmo) + "/" + std::to_string(kr1EMaxAmmo) + eReload +
         "   |   KR-1B " + std::to_string(kr1BAmmo) + "/" +
         std::to_string(kr1BMaxAmmo) + bReload +
-        "   |   IN FLIGHT " + std::to_string(missilesInFlight),
+        "   |   IN FLIGHT " + std::to_string(missilesInFlight) +
+        (missileTracking.empty() ? "" : "   |   " + missileTracking),
         {255, 204, 145, 255}, 15, 157);
 
     const std::string boostText = shipBoostTime > 0.0
