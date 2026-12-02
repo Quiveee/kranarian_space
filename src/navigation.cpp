@@ -970,6 +970,10 @@ void UpdateShipOrbit(double simulationDelta) {
 
 void ActivateShipBoost() {
     if (screenState != ScreenState::Playing || isPaused || shipHealth <= 0) return;
+    if (fastForwardOrbits) {
+        routeStatus = "Exit 5x orbital fast-forward before boosting";
+        return;
+    }
     if (shipBoostCooldown > 0.0) {
         routeStatus = "Boost recharging";
         return;
