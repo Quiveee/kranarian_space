@@ -818,8 +818,12 @@ void UpdateAutopilotTarget(double realDeltaSeconds) {
 
     const double cruiseSpeed = CruiseSpeedPerSimulationSecond();
     const double minimumRadius = std::max(1.0, routeMinimumTurningRadius);
+    const double effectiveSpeed = cruiseSpeed *
+        std::max(0.08, std::min(1.0, autopilotThrottle));
+    const double effectiveRadius = minimumRadius *
+        std::max(0.20, std::min(1.0, autopilotThrottle));
     routeLookaheadDistance = std::max(55.0, std::min(260.0,
-        std::max(minimumRadius * 0.50, cruiseSpeed * 0.15)));
+        std::max(effectiveRadius * 0.72, effectiveSpeed * 0.16)));
 
     double remainingLookahead = routeLookaheadDistance;
     WorldPoint lookaheadPoint = nearestPoint;
