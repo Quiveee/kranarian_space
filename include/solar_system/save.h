@@ -4,6 +4,8 @@
 namespace solar {
 bool SaveGame();
 bool LoadGame();
+bool SaveDisplaySettings();
+bool LoadDisplaySettings();
 void StartNewGame();
 }
 #endif

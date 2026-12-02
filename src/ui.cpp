@@ -719,7 +719,7 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
             "T: slow time. The player ship and cannon move only in slow time.",
             "RIGHT-DRAG: steer. Click an enemy to lock; F fires straight cannon bolts.",
             "B: 1.35s boost (10s cooldown, T required). C: recenter the active camera target.",
-            "Planet = +1 point; scanned moon = +1; Sun = +3; enemy = +1 score/coin.",
+            "First research: +10 score and +3 coins for every star, planet or moon.",
             "Each cosmic object pays once. Planet impact -1 HP; Sun hit destroys ship.",
             "Camera follows the ship during travel, then orbits the selected planet or Sun.",
             "Three enemies patrol the meteor belt, detect you nearby, and respawn after 15-30s.",
@@ -1753,7 +1753,7 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
     SDL_Rect shade={0,0,width,height}; SDL_RenderFillRect(renderer,&shade);
     const int cx=width/2,cy=height/2;
     const int panelHeight=screenState==ScreenState::MainMenu?650:
-        (screenState==ScreenState::Paused?620:(screenState==ScreenState::Mods?700:430));
+        (screenState==ScreenState::Paused?620:(screenState==ScreenState::Mods?700:470));
     SDL_Rect panel={cx-235,cy-panelHeight/2,470,panelHeight};
     SDL_SetRenderDrawColor(renderer,5,15,34,248); SDL_RenderFillRect(renderer,&panel);
     SDL_SetRenderDrawColor(renderer,71,159,225,245); SDL_RenderDrawRect(renderer,&panel);
@@ -1801,7 +1801,9 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
         musicTrack.w=static_cast<int>(trackWidth*musicVolume); sfxTrack.w=static_cast<int>(trackWidth*sfxVolume);
         SDL_SetRenderDrawColor(renderer,72,192,255,255); SDL_RenderFillRect(renderer,&musicTrack);
         SDL_SetRenderDrawColor(renderer,255,166,89,255); SDL_RenderFillRect(renderer,&sfxTrack);
-        DrawMenuButton(renderer,font,cx,cy,125,"BACK",true);
+        DrawMenuButton(renderer,font,cx,cy,85,
+            fullscreenEnabled ? "FULLSCREEN: ON" : "FULLSCREEN: OFF");
+        DrawMenuButton(renderer,font,cx,cy,145,"BACK",true);
         DrawMenuText(renderer,font,"Audio files are optional in assets/audio/.",cx,panel.y+panel.h-31,{151,181,210,255});
     } else if(screenState==ScreenState::Mods) {
         DrawMenuText(renderer,font,"MOD MANAGER",cx,cy-178,{151,222,255,255});
@@ -1837,6 +1839,9 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
         DrawMenuButton(renderer,font,cx,cy,220,"RELOAD MODS",true);
         DrawMenuButton(renderer,font,cx,cy,275,"BACK");
     }
+    if (screenState == ScreenState::MainMenu || screenState == ScreenState::Paused)
+        DrawMenuText(renderer, font, "v10.0 — Milestone 4", 118, height - 28,
+                     {139, 188, 225, 255});
 }
 
 bool HandleMenuClick(int x,int y,int width,int height) {
@@ -1874,7 +1879,12 @@ bool HandleMenuClick(int x,int y,int width,int height) {
         if(hit(175)){ screenState=ScreenState::MainMenu; isPaused=true; return true; }
         if(hit(235)){ SDL_Event quit; SDL_zero(quit); quit.type=SDL_QUIT; SDL_PushEvent(&quit); return true; }
     } else if(screenState==ScreenState::Settings) {
-        if(hit(125)){ screenState=settingsReturnScreen; return true; }
+        if(hit(85)) {
+            fullscreenEnabled = !fullscreenEnabled;
+            SaveDisplaySettings();
+            return true;
+        }
+        if(hit(145)){ screenState=settingsReturnScreen; return true; }
         const int musicY=cy-48,sfxY=cy+32;
         if(std::abs(y-musicY)<=16&&x>=cx-130&&x<=cx+130){ activeVolumeSlider=0; musicVolume=VolumeFromMouse(x,width)/100.0;
             SetAudioVolumes(musicVolume,sfxVolume); return true; }

@@ -18,10 +18,12 @@ int main(int, char**) {
         return 1;
     }
 
+    LoadDisplaySettings();
     const PlatformKind platform = DetectPlatform();
+    Uint32 windowFlags = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+    if (fullscreenEnabled) windowFlags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
     SDL_Window* window = SDL_CreateWindow("3D Solar System",
-        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1000, 800,
-        SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+        SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 1000, 800, windowFlags);
     if (window == nullptr) {
         std::cerr << "Window creation failed: " << SDL_GetError() << '\n';
         SDL_Quit();
@@ -100,6 +102,8 @@ int main(int, char**) {
     double diagnosticsElapsed = 0.0;
     bool cameraRelativeMode = false;
     bool steeringWindowGrab = false;
+    bool windowHasFocus = true;
+    bool appliedFullscreen = fullscreenEnabled;
 
     while (running) {
         SDL_Event event;
@@ -291,6 +295,7 @@ int main(int, char**) {
                             event.button.x, event.button.y, mouseScreen.x, mouseScreen.y);
                         int renderW = 1, renderH = 1;
                         SDL_GetRendererOutputSize(renderer, &renderW, &renderH);
+                        lastMousePos = mouseScreen;
                         shipTarget = ScreenToWorldPlane(mouseScreen.x, mouseScreen.y,
                                                         renderW, renderH, currentZoom);
                         routeStatus = slowTimeEnabled
@@ -317,7 +322,7 @@ int main(int, char**) {
                         }
                     }
                     if (screenState != ScreenState::Playing) break;
-                    if (isDragging) {
+                    if ((cameraRelativeMode || isDragging) && !isGuidingShip) {
                         int dx = event.motion.xrel;
                         int dy = event.motion.yrel;
                         if (!cameraRelativeMode) {
@@ -329,7 +334,8 @@ int main(int, char**) {
                             if (std::abs(mouse.x - mouseDownPos.x) > 4 ||
                                 std::abs(mouse.y - mouseDownPos.y) > 4) didDrag = true;
                             lastMousePos = mouse;
-                        } else if (std::abs(dx) > 0 || std::abs(dy) > 0) {
+                        } else if (isDragging &&
+                                   (std::abs(dx) > 0 || std::abs(dy) > 0)) {
                             didDrag = true;
                         }
                         cameraYaw -= dx * 0.003;
@@ -340,10 +346,18 @@ int main(int, char**) {
                     }
                     if (isGuidingShip) {
                         Point mouseScreen;
-                        ConvertWindowToRenderCoordinates(window, renderer,
-                            event.motion.x, event.motion.y, mouseScreen.x, mouseScreen.y);
                         int renderW = 1, renderH = 1;
                         SDL_GetRendererOutputSize(renderer, &renderW, &renderH);
+                        if (cameraRelativeMode) {
+                            lastMousePos.x = std::max(0, std::min(renderW - 1,
+                                lastMousePos.x + event.motion.xrel));
+                            lastMousePos.y = std::max(0, std::min(renderH - 1,
+                                lastMousePos.y + event.motion.yrel));
+                            mouseScreen = lastMousePos;
+                        } else {
+                            ConvertWindowToRenderCoordinates(window, renderer,
+                                event.motion.x, event.motion.y, mouseScreen.x, mouseScreen.y);
+                        }
                         shipTarget = ScreenToWorldPlane(mouseScreen.x, mouseScreen.y,
                                                         renderW, renderH, currentZoom);
                     }
@@ -400,6 +414,7 @@ int main(int, char**) {
                         HandleMenuMouseMove(-1, -1, 1);
                     }
                     if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+                        windowHasFocus = false;
                         isDragging = false;
                         isGuidingShip = false;
                         if (cameraRelativeMode) {
@@ -412,12 +427,34 @@ int main(int, char**) {
                         }
                         SDL_CaptureMouse(SDL_FALSE);
                     }
+                    if (event.window.event == SDL_WINDOWEVENT_FOCUS_GAINED)
+                        windowHasFocus = true;
                     break;
 
                 default:
                     break;
             }
         }
+
+        if (appliedFullscreen != fullscreenEnabled) {
+            const Uint32 mode = fullscreenEnabled ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0;
+            if (SDL_SetWindowFullscreen(window, mode) == 0) {
+                appliedFullscreen = fullscreenEnabled;
+            } else {
+                fullscreenEnabled = appliedFullscreen;
+                SaveDisplaySettings();
+            }
+        }
+
+        const bool hasModalOverlay = showHelp || showJournal ||
+            IsSystemOverlayOpen() || IsUpgradeShopOpen();
+        const bool shouldLockFlightMouse = windowHasFocus &&
+            screenState == ScreenState::Playing && !isPaused && !hasModalOverlay;
+        if (shouldLockFlightMouse != cameraRelativeMode) {
+            if (SDL_SetRelativeMouseMode(shouldLockFlightMouse ? SDL_TRUE : SDL_FALSE) == 0)
+                cameraRelativeMode = shouldLockFlightMouse;
+        }
+        SDL_ShowCursor(cameraRelativeMode ? SDL_DISABLE : SDL_ENABLE);
 
         const Uint64 currentCounter = SDL_GetPerformanceCounter();
         double deltaSeconds = static_cast<double>(currentCounter - previousCounter) / frequency;
@@ -486,10 +523,24 @@ int main(int, char**) {
                 const double maxStep = SHIP_MOVE_SPEED * engineSpeedMultiplier *
                                        simulationDelta * boostMultiplier;
                 if (!orbitingDestination && distance > 0.001) {
-                    const WorldPoint positionBeforeMove = shipPosition;
-                    const double step = std::min(distance, maxStep);
-                    const double moveX = dx / distance * step;
-                    const double moveZ = dz / distance * step;
+                    const double desiredHeading = std::atan2(dz, dx);
+                    const double headingError = std::atan2(
+                        std::sin(desiredHeading - shipHeading),
+                        std::cos(desiredHeading - shipHeading));
+                    const double desiredTurnRate = std::max(-SHIP_MAX_TURN_RATE,
+                        std::min(SHIP_MAX_TURN_RATE, headingError * 2.2));
+                    const double maxTurnStep = SHIP_TURN_ACCELERATION * simulationDelta;
+                    shipTurnRate += std::max(-maxTurnStep,
+                        std::min(maxTurnStep, desiredTurnRate - shipTurnRate));
+                    shipTurnRate *= std::exp(-SHIP_TURN_DAMPING * simulationDelta);
+                    shipHeading = std::atan2(
+                        std::sin(shipHeading + shipTurnRate * simulationDelta),
+                        std::cos(shipHeading + shipTurnRate * simulationDelta));
+
+                    const double alignment = std::max(0.0, std::cos(headingError));
+                    const double step = std::min(distance, maxStep * alignment);
+                    const double moveX = std::cos(shipHeading) * step;
+                    const double moveZ = std::sin(shipHeading) * step;
                     const int substeps = std::max(1, static_cast<int>(std::ceil(step / 3.5)));
                     const double subX = moveX / substeps;
                     const double subZ = moveZ / substeps;
@@ -500,16 +551,13 @@ int main(int, char**) {
                         CheckWorldCollisions();
                         if (shipHealth < healthBeforeMove || shipHealth <= 0) break;
                     }
-                    // Orient from the displacement that actually happened, not
-                    // merely the intended target vector. This keeps the nose
-                    // aligned after obstacle contacts and sharp waypoint changes.
-                    const double actualMoveX = shipPosition.x - positionBeforeMove.x;
-                    const double actualMoveZ = shipPosition.z - positionBeforeMove.z;
-                    if (actualMoveX * actualMoveX + actualMoveZ * actualMoveZ > 1e-8)
-                        shipHeading = std::atan2(actualMoveZ, actualMoveX);
+                    if (shipHealth <= 0) shipTurnRate = 0.0;
+                    // WorldPoint stores X/Z only: ship flight has no vertical axis.
+                } else if (!orbitingDestination) {
+                    shipTurnRate *= std::exp(-SHIP_TURN_DAMPING * simulationDelta);
                 }
             }
-            if (orbitingDestination && IsMoonDestination(routePlanetIndex)) UpdateMoonScan(deltaSeconds);
+            if (scanningMoonIndex >= 0) UpdateMoonScan(deltaSeconds);
 
             if (shipTrail.empty()) shipTrail.push_back({shipPosition.x, shipPosition.z, 0.8, 0.8});
             else {
@@ -612,7 +660,8 @@ int main(int, char**) {
         }
     }
 
-    if (cameraRelativeMode) SDL_SetRelativeMouseMode(SDL_FALSE);
+    SDL_SetRelativeMouseMode(SDL_FALSE);
+    SDL_ShowCursor(SDL_ENABLE);
     if (steeringWindowGrab) SDL_SetWindowGrab(window, SDL_FALSE);
     SDL_CaptureMouse(SDL_FALSE);
     if (hasActiveSession) SavePersistentProgress();

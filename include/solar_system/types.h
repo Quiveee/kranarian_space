@@ -43,6 +43,9 @@ constexpr double ENEMY_DETECTION_RANGE = 280.0;
 constexpr int ENEMY_COUNT = 3;
 constexpr int ENEMY_PLANET_IMPACT_HP = 5;
 constexpr double MOON_SCAN_SECONDS = 5.0;
+constexpr double SHIP_MAX_TURN_RATE = 1.20; // radians per simulation second
+constexpr double SHIP_TURN_ACCELERATION = 3.0; // radians per simulation second squared
+constexpr double SHIP_TURN_DAMPING = 1.15;
 
 struct Point { int x; int y; };
 struct WorldPoint { double x; double z; };

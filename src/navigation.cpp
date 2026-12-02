@@ -3,6 +3,7 @@
 #include "solar_system/effects.h"
 #include "solar_system/audio.h"
 #include "solar_system/pathfinding.h"
+#include "solar_system/save.h"
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -25,6 +26,126 @@ double SafeOrbitRadiusForDestination(int destinationIndex) {
     if (parent >= 0 && parent < activePlanetCount)
         return planets[parent].baseSize + MaxMoonOrbitForPlanet(parent) + 40.0;
     return 55.0;
+}
+
+bool RoutePointHasClearance(double x, double z) {
+    double clearance = std::sqrt(x * x + z * z) -
+        (currentSystem.centralClearance + 22.0);
+    for (int i = 0; i < activePlanetCount; ++i) {
+        const WorldPoint body = PlanetWorldPosition(i);
+        const double dx = x - body.x;
+        const double dz = z - body.z;
+        clearance = std::min(clearance, std::sqrt(dx * dx + dz * dz) -
+            (planets[i].baseSize + 22.0));
+    }
+    for (int i = 0; i < activeMoonCount; ++i) {
+        const WorldPoint body = MoonWorldPosition(i);
+        const double dx = x - body.x;
+        const double dz = z - body.z;
+        clearance = std::min(clearance, std::sqrt(dx * dx + dz * dz) -
+            (moons[i].baseSize + 22.0));
+    }
+    return clearance > 0.0;
+}
+
+bool RouteSegmentHasClearance(const WorldPoint& a, const WorldPoint& b) {
+    const double dx = b.x - a.x;
+    const double dz = b.z - a.z;
+    const double length = std::sqrt(dx * dx + dz * dz);
+    const int samples = std::max(1, static_cast<int>(std::ceil(length / 3.5)));
+    for (int i = 0; i <= samples; ++i) {
+        const double t = static_cast<double>(i) / samples;
+        if (!RoutePointHasClearance(a.x + dx * t, a.z + dz * t)) return false;
+    }
+    return true;
+}
+
+std::vector<WorldPoint> RoundRouteCorners(const std::vector<WorldPoint>& path) {
+    if (path.size() < 3) return path;
+    const double maxSegmentTurn = 70.0 * PI / 180.0;
+    std::vector<WorldPoint> rounded;
+    rounded.reserve(path.size() * 3);
+    rounded.push_back(path.front());
+
+    for (std::size_t i = 1; i + 1 < path.size(); ++i) {
+        const WorldPoint& previous = path[i - 1];
+        const WorldPoint& corner = path[i];
+        const WorldPoint& next = path[i + 1];
+        const double inX = corner.x - previous.x;
+        const double inZ = corner.z - previous.z;
+        const double outX = next.x - corner.x;
+        const double outZ = next.z - corner.z;
+        const double inLength = std::sqrt(inX * inX + inZ * inZ);
+        const double outLength = std::sqrt(outX * outX + outZ * outZ);
+        if (inLength < 0.001 || outLength < 0.001) continue;
+
+        const double ux = inX / inLength;
+        const double uz = inZ / inLength;
+        const double vx = outX / outLength;
+        const double vz = outZ / outLength;
+        const double cross = ux * vz - uz * vx;
+        const double dot = std::max(-1.0, std::min(1.0, ux * vx + uz * vz));
+        const double turn = std::atan2(cross, dot);
+        const double absTurn = std::abs(turn);
+        if (absTurn < 0.015 || absTurn > PI - 0.015) {
+            rounded.push_back(corner);
+            continue;
+        }
+
+        const double tangent = std::tan(absTurn * 0.5);
+        double trim = std::min(18.0 * tangent,
+            std::min(inLength, outLength) * 0.42);
+        bool accepted = false;
+        for (int attempt = 0; attempt < 14 && trim > 0.0005; ++attempt) {
+            const WorldPoint entry = {corner.x - ux * trim, corner.z - uz * trim};
+            const WorldPoint exit = {corner.x + vx * trim, corner.z + vz * trim};
+            const double radius = trim / tangent;
+            const double side = cross >= 0.0 ? 1.0 : -1.0;
+            const WorldPoint center = {
+                entry.x - uz * side * radius,
+                entry.z + ux * side * radius
+            };
+            const double startAngle = std::atan2(entry.z - center.z, entry.x - center.x);
+            const int samples = std::max(2, static_cast<int>(
+                std::ceil(absTurn / (maxSegmentTurn * 0.5))));
+            std::vector<WorldPoint> arc;
+            arc.reserve(static_cast<std::size_t>(samples + 1));
+            arc.push_back(entry);
+            for (int sample = 1; sample <= samples; ++sample) {
+                const double angle = startAngle + turn *
+                    (static_cast<double>(sample) / samples);
+                arc.push_back({center.x + std::cos(angle) * radius,
+                               center.z + std::sin(angle) * radius});
+            }
+
+            bool clear = RouteSegmentHasClearance(rounded.back(), arc.front());
+            for (std::size_t j = 1; clear && j < arc.size(); ++j)
+                clear = RouteSegmentHasClearance(arc[j - 1], arc[j]);
+            // Use the analytical tangent endpoint to avoid accumulated arc error.
+            if (clear) {
+                const double endDx = arc.back().x - exit.x;
+                const double endDz = arc.back().z - exit.z;
+                if (endDx * endDx + endDz * endDz > 0.04)
+                    clear = RouteSegmentHasClearance(arc.back(), exit);
+            }
+            if (clear) {
+                for (const WorldPoint& point : arc) {
+                    const double dx = point.x - rounded.back().x;
+                    const double dz = point.z - rounded.back().z;
+                    if (dx * dx + dz * dz > 1e-8) rounded.push_back(point);
+                }
+                accepted = true;
+                break;
+            }
+            trim *= 0.55;
+        }
+        if (!accepted) rounded.push_back(corner);
+    }
+
+    if (rounded.empty() ||
+        (rounded.back().x != path.back().x || rounded.back().z != path.back().z))
+        rounded.push_back(path.back());
+    return rounded;
 }
 }
 
@@ -170,6 +291,7 @@ bool RecalculateDestinationRoute() {
     }
     if (!foundRoute) return false;
 
+    updatedRoute = RoundRouteCorners(updatedRoute);
     routeWaypoints.swap(updatedRoute);
     routeWaypointIndex = routeWaypoints.size() > 1 ? 1 : 0;
     routeReplanElapsed = 0.0;
@@ -179,15 +301,13 @@ bool RecalculateDestinationRoute() {
 }
 
 void AwardDestinationDiscovery(int destinationIndex) {
-    const int rewardIndex = destinationIndex + 1; // 0=Sun, then planets, then moons.
+    const int rewardIndex = destinationIndex + 1; // 0=first star, then planets, then moons.
     if (rewardIndex < 0 || rewardIndex >= DISCOVERY_COUNT || rewardClaimed[rewardIndex]) return;
     rewardClaimed[rewardIndex] = true;
-    const int points = destinationIndex == -1 ? 3 : 1;
-    score += points;
-    coins += points;
+    score += 10;
+    coins += 3;
     const std::string objectName = DestinationName(destinationIndex);
-    journalEntries.push_back(objectName + "  |  +" + std::to_string(points) +
-                             (points == 1 ? " point" : " points"));
+    journalEntries.push_back(objectName + "  |  +10 score  |  +3 coins");
     SpawnRewardBurst(shipPosition.x, shipPosition.z);
     ArrivalEffect effect;
     const WorldPoint center = DestinationWorldPosition(destinationIndex);
@@ -196,9 +316,9 @@ void AwardDestinationDiscovery(int destinationIndex) {
     effect.life = 1.8; effect.maxLife = 1.8;
     arrivalEffects.push_back(effect);
     PlaySound(SoundEffect::Discovery);
-    routeStatus = destinationIndex == -1
-        ? "First solar visit! +3 points - logged in Journal"
-        : std::string("First visit to ") + objectName + "! +1 point - logged in Journal";
+    routeStatus = std::string("Journal complete: ") + objectName +
+                  "  |  +10 SCORE  |  +3 COINS";
+    SaveGame();
 }
 
 void EnterDestinationOrbit() {
@@ -249,7 +369,7 @@ void EnterDestinationOrbit() {
 }
 
 void UpdateMoonScan(double realDeltaSeconds) {
-    if (!orbitingDestination || scanningMoonIndex < 0 || scanningMoonIndex >= activeMoonCount ||
+    if (scanningMoonIndex < 0 || scanningMoonIndex >= activeMoonCount ||
         moonScanComplete || isPaused) return;
     moonScanElapsed = std::min(MOON_SCAN_SECONDS, moonScanElapsed + realDeltaSeconds);
     const int percent = static_cast<int>(100.0 * moonScanElapsed / MOON_SCAN_SECONDS);
@@ -259,7 +379,8 @@ void UpdateMoonScan(double realDeltaSeconds) {
         const int destinationIndex = PLANET_COUNT + scanningMoonIndex;
         AwardDestinationDiscovery(destinationIndex);
         moonScanComplete = true;
-        routeStatus = std::string("Scan complete: ") + moons[scanningMoonIndex].name + " +1 point";
+        routeStatus = std::string("Moon research complete: ") + moons[scanningMoonIndex].name +
+                      "  |  +10 SCORE  |  +3 COINS";
         PlaySound(SoundEffect::Scan);
     }
 }
@@ -273,6 +394,50 @@ void StartNavigationToDestination(int destinationIndex) {
     if (orbitingDestination && routePlanetIndex == destinationIndex) {
         routeStatus = "Already orbiting this destination";
         return;
+    }
+
+    // Research the moon from the parent-planet orbit (or nearby space) in place.
+    if (IsMoonDestination(destinationIndex)) {
+        const int moonIndex = MoonIndexFromDestination(destinationIndex);
+        const int parentPlanet = moons[moonIndex].parentPlanet;
+        const int rewardIndex = destinationIndex + 1;
+        const WorldPoint moonPosition = MoonWorldPosition(moonIndex);
+        const double moonDx = moonPosition.x - shipPosition.x;
+        const double moonDz = moonPosition.z - shipPosition.z;
+        const double moonDistance = std::sqrt(moonDx * moonDx + moonDz * moonDz);
+        const bool orbitingParent = orbitingDestination && routePlanetIndex == parentPlanet;
+        const bool withinScanRange = moonDistance <=
+            std::max(48.0, moons[moonIndex].baseSize * 6.0 + 24.0);
+
+        if (rewardClaimed[rewardIndex]) {
+            selectedDestinationIndex = destinationIndex;
+            if (orbitingParent || withinScanRange) {
+                routeStatus = std::string(moons[moonIndex].name) +
+                              " already researched - parent orbit maintained";
+                return;
+            }
+        } else if (orbitingParent || withinScanRange) {
+            if (scanningMoonIndex == moonIndex && !moonScanComplete) {
+                routeStatus = std::string("Already scanning ") + moons[moonIndex].name;
+                return;
+            }
+            selectedDestinationIndex = destinationIndex;
+            autopilotEnabled = false;
+            isGuidingShip = false;
+            routeWaypoints.clear();
+            routeWaypointIndex = 0;
+            routeReplanElapsed = 0.0;
+            if (!orbitingParent && !orbitingDestination) {
+                routePlanetIndex = -2;
+                shipTarget = shipPosition;
+            }
+            scanningMoonIndex = moonIndex;
+            moonScanElapsed = 0.0;
+            moonScanComplete = false;
+            routeStatus = std::string("Scanning ") + moons[moonIndex].name +
+                          " in place... 0%";
+            return;
+        }
     }
 
     routePlanetIndex = destinationIndex;
@@ -414,6 +579,7 @@ void RepairShip() {
     shipPosition = initialShipPosition;
     shipTarget = initialShipPosition;
     shipHeading = 0.0;
+    shipTurnRate = 0.0;
     shipBoostTime = 0.0;
     shipBoostCooldown = 0.0;
     cameraFollowShip = false;
