@@ -184,16 +184,7 @@ int main(int, char**) {
                     if (screenState != ScreenState::Playing) break;
 
                     if (event.key.keysym.sym == SDLK_SPACE) {
-                        screenState = ScreenState::Paused;
-                        isPaused = true;
-                        isDragging = false;
-                        isGuidingShip = false;
-                        if (cameraRelativeMode) {
-                            SDL_SetRelativeMouseMode(SDL_FALSE);
-                            cameraRelativeMode = false;
-                        }
-                        if (steeringWindowGrab) steeringWindowGrab = false;
-                        SDL_CaptureMouse(SDL_FALSE);
+                        LaunchGuidedMissile();
                     } else if (event.key.keysym.sym == SDLK_c) {
                         cameraPitch = advancedSettings.cameraPitchDefault;
                         cameraShipYawOffset = 0.0;
@@ -204,12 +195,21 @@ int main(int, char**) {
                     } else if (event.key.keysym.sym == SDLK_f) {
                         FirePlayerWeapon();
                     } else if (event.key.keysym.sym == SDLK_t) {
-                        slowTimeEnabled = !slowTimeEnabled;
+                        fastForwardOrbits = !fastForwardOrbits;
+                        if (fastForwardOrbits) {
+                            shipTurnRate = 0.0;
+                            shipVelocity = {0.0, 0.0};
+                            routeStatus = "Orbital fast-forward engaged: 5.0x";
+                        } else {
+                            routeStatus = "Flight mode restored: 1.0x";
+                        }
                     } else if (event.key.keysym.sym == SDLK_o) {
                         orbitMotionEnabled = !orbitMotionEnabled;
                     } else if (event.key.keysym.sym == SDLK_p) {
                         RequestAutopilot();
                     } else if (event.key.keysym.sym == SDLK_r) {
+                        ToggleActiveRadar((event.key.keysym.mod & KMOD_SHIFT) != 0);
+                    } else if (event.key.keysym.sym == SDLK_x) {
                         RepairShip();
                     } else if (event.key.keysym.sym == SDLK_h) {
                         showHelp = !showHelp;
@@ -290,7 +290,7 @@ int main(int, char**) {
                         focusOffsetY = 0.0;
                         focusOffsetZ = shipPosition.z;
                         isGuidingShip = true;
-                        slowTimeEnabled = true;
+                        fastForwardOrbits = false;
                         cameraFollowShip = true;
                         cameraShipYawOffset = 0.0;
                         cameraYaw = -PI * 0.5 - shipHeading;
@@ -501,15 +501,19 @@ int main(int, char**) {
                 if (!healthy) std::cerr << diagnosticReport << '\n';
             }
         }
-        const double timeScale = slowTimeEnabled ? 0.06 : 1.0;
-        const double simulationDelta = deltaSeconds * timeScale;
+        // Orbital mechanics have their own clock. Ship systems always use
+        // real deltaSeconds, except that 5x orbit mode intentionally holds
+        // the player ship at its current world position.
+        const double orbitalDelta = deltaSeconds * (fastForwardOrbits ? 5.0 : 1.0);
+        const double flightDelta = fastForwardOrbits ? 0.0 : deltaSeconds;
         if (gameRunning) {
-            sunRotationAngle = std::fmod(sunRotationAngle + 0.035 * simulationDelta, 2.0 * PI);
+            sunRotationAngle = std::fmod(sunRotationAngle + 0.035 * orbitalDelta, 2.0 * PI);
             meteorImpactCooldown =
                 std::max(0.0, meteorImpactCooldown - deltaSeconds);
             for (Meteor& meteor : renderAssets.meteors) {
-                meteor.angle += meteor.orbitSpeed * simulationDelta;
-                meteor.spin += (0.05 + meteor.orbitSpeed) * simulationDelta;
+                meteor.angle += meteor.orbitSpeed * orbitalDelta;
+                meteor.spin += (0.05 + meteor.orbitSpeed) * orbitalDelta;
+                if (fastForwardOrbits) continue;
                 if (shipHealth <= 0 || meteorImpactCooldown > 0.0) continue;
 
                 const double meteorX = meteor.radius * std::cos(meteor.angle);
@@ -539,33 +543,36 @@ int main(int, char**) {
             }
             for (int i = 0; i < activePlanetCount; ++i) {
                 if (orbitMotionEnabled) {
-                    planets[i].angle = std::fmod(planets[i].angle + planets[i].speed * simulationDelta * 60.0, 2.0 * PI);
+                    planets[i].angle = std::fmod(planets[i].angle + planets[i].speed * orbitalDelta * 60.0, 2.0 * PI);
                 }
                 planets[i].rotationAngle = std::fmod(planets[i].rotationAngle +
-                    planets[i].rotationSpeed * simulationDelta * 60.0, 2.0 * PI);
+                    planets[i].rotationSpeed * orbitalDelta * 60.0, 2.0 * PI);
             }
             for (int i = 0; i < activeMoonCount; ++i) {
                 if (orbitMotionEnabled) moons[i].angle = std::fmod(
-                    moons[i].angle + moons[i].speed * simulationDelta * 60.0, 2.0 * PI);
+                    moons[i].angle + moons[i].speed * orbitalDelta * 60.0, 2.0 * PI);
                 moons[i].rotationAngle = std::fmod(moons[i].rotationAngle +
-                    moons[i].rotationSpeed * simulationDelta * 60.0, 2.0 * PI);
+                    moons[i].rotationSpeed * orbitalDelta * 60.0, 2.0 * PI);
             }
 
-            UpdateSystemStars(orbitMotionEnabled ? simulationDelta : 0.0);   // NEW
-            UpdateEnemyShips(deltaSeconds, simulationDelta);
+            UpdateSystemStars(orbitMotionEnabled ? orbitalDelta : 0.0);
+            UpdateEnemyShips(deltaSeconds, deltaSeconds);
             UpdateAutomaticEnemyLock();
             UpdateEnemyAim(deltaSeconds);
-            UpdateProjectiles(deltaSeconds, simulationDelta);
+            UpdateProjectiles(deltaSeconds, deltaSeconds);
             weaponCooldown = std::max(0.0, weaponCooldown - deltaSeconds);
             const Uint8* keyboardState = SDL_GetKeyboardState(nullptr);
             if (keyboardState != nullptr && keyboardState[SDL_SCANCODE_F])
                 FirePlayerWeapon();
             UpdateShipBoost(deltaSeconds);
             UpdateUpgradeSystems(deltaSeconds);
-            if (shipHealth > 0 && autopilotEnabled) UpdateAutopilotTarget(deltaSeconds);
+            UpdateActiveRadar(deltaSeconds);
+            UpdateGuidedMissiles(deltaSeconds);
+            if (!fastForwardOrbits && shipHealth > 0 && autopilotEnabled)
+                UpdateAutopilotTarget(deltaSeconds);
 
-            if (slowTimeEnabled && shipHealth > 0) {
-                if (orbitingDestination) UpdateShipOrbit(simulationDelta);
+            if (!fastForwardOrbits && shipHealth > 0) {
+                if (orbitingDestination) UpdateShipOrbit(flightDelta);
                 const double dx = shipTarget.x - shipPosition.x;
                 const double dz = shipTarget.z - shipPosition.z;
                 const double distance = std::sqrt(dx * dx + dz * dz);
@@ -575,7 +582,7 @@ int main(int, char**) {
                 const double autopilotSpeedScale = autopilotEnabled ? autopilotThrottle : 1.0;
                 const double maxStep = SHIP_MOVE_SPEED * engineSpeedMultiplier *
                                        warpMultiplier * advancedSettings.shipThrustSpeedMultiplier *
-                                       simulationDelta * boostMultiplier * autopilotSpeedScale;
+                                       flightDelta * boostMultiplier * autopilotSpeedScale;
                 if (!orbitingDestination && distance > 0.001) {
                     const double desiredHeading = std::atan2(dz, dx);
                     double headingError = std::atan2(
@@ -592,36 +599,34 @@ int main(int, char**) {
                     const double maxTurnRate = SHIP_MAX_TURN_RATE * turnMultiplier;
                     const double absHeadingError = std::abs(headingError);
                     const double desiredTurnRate = std::copysign(
-                        std::min(maxTurnRate, absHeadingError * 3.0 * turnMultiplier),
+                        std::min(maxTurnRate, absHeadingError * 12.0 * turnMultiplier),
                         headingError);
-                    const double sharpTurnThreshold = PI / 4.0;
+                    const double sharpTurnThreshold = PI / 3.0;
 
-                    // Angular velocity changes under finite acceleration instead
-                    // of snapping, giving the ship a predictable turning response.
-                    const double turnAcceleration =
-                        SHIP_TURN_ACCELERATION * turnMultiplier;
-                    const double maxTurnChange = turnAcceleration * simulationDelta;
-                    const double requestedTurnChange = desiredTurnRate - shipTurnRate;
-                    shipTurnRate += std::max(-maxTurnChange,
-                        std::min(maxTurnChange, requestedTurnChange));
-
-                    double turnStep = shipTurnRate * simulationDelta;
+                    // Ship handling uses real time, not the orbital clock.
+                    // A 5x setting therefore supplies a 32.5 rad/s cap and a
+                    // 90-degree turn in under 50 ms without angular acceleration lag.
+                    shipTurnRate = desiredTurnRate;
+                    double turnStep = shipTurnRate * flightDelta;
                     const bool reachesTargetHeading = std::abs(turnStep) > absHeadingError;
                     if (reachesTargetHeading) turnStep = headingError;
                     shipHeading = std::atan2(
                         std::sin(shipHeading + turnStep),
                         std::cos(shipHeading + turnStep));
                     shipTurnRate = reachesTargetHeading ? 0.0 :
-                        (simulationDelta > 1e-9 ? turnStep / simulationDelta : 0.0);
+                        (flightDelta > 1e-9 ? turnStep / flightDelta : 0.0);
 
                     // Keep a quarter-thrust arc while the nose swings through a
                     // wide correction; never let cos(angleError) zero the engine
                     // for targets at 90-180 degrees.
                     const double alignment = absHeadingError > sharpTurnThreshold
-                        ? 0.25 : std::max(0.25, std::cos(headingError));
+                        ? 0.48 : std::max(0.48, std::cos(headingError));
                     const double step = std::min(distance, maxStep * alignment);
                     const double moveX = std::cos(shipHeading) * step;
                     const double moveZ = std::sin(shipHeading) * step;
+                    shipVelocity = flightDelta > 1e-9
+                        ? WorldPoint{moveX / flightDelta, moveZ / flightDelta}
+                        : WorldPoint{0.0, 0.0};
                     const int substeps = std::max(1, static_cast<int>(std::ceil(step / 3.5)));
                     const double subX = moveX / substeps;
                     const double subZ = moveZ / substeps;
@@ -635,8 +640,12 @@ int main(int, char**) {
                     if (shipHealth <= 0) shipTurnRate = 0.0;
                     // WorldPoint stores X/Z only: ship flight has no vertical axis.
                 } else if (!orbitingDestination) {
-                    shipTurnRate *= std::exp(-SHIP_TURN_DAMPING * simulationDelta);
+                    shipTurnRate *= std::exp(-SHIP_TURN_DAMPING * flightDelta);
+                    shipVelocity = {0.0, 0.0};
                 }
+            } else {
+                shipVelocity = {0.0, 0.0};
+                shipTurnRate = 0.0;
             }
             if (scanningMoonIndex >= 0) UpdateMoonScan(deltaSeconds);
 
@@ -675,9 +684,9 @@ int main(int, char**) {
             // A manually steered ship keeps travelling toward its last target
             // after the right mouse button is released, so follow is based on
             // residual movement rather than the button state.
-            const bool manualTravel = slowTimeEnabled && !orbitingDestination &&
+            const bool manualTravel = !fastForwardOrbits && !orbitingDestination &&
                 (manualDx * manualDx + manualDz * manualDz > 4.0);
-            const bool autopilotTravel = slowTimeEnabled && autopilotEnabled &&
+            const bool autopilotTravel = !fastForwardOrbits && autopilotEnabled &&
                 !orbitingDestination && shipHealth > 0;
             const bool shouldFollowShip = !orbitingDestination && shipHealth > 0 &&
                 (manualTravel || autopilotTravel);
@@ -731,7 +740,7 @@ int main(int, char**) {
         SDL_GetRendererOutputSize(renderer, &width, &height);
         if (width > 0 && height > 0) {
             UpdatePlanetScreenPositions(width, height);
-            if (gameRunning) CheckWorldCollisions();
+            if (gameRunning && !fastForwardOrbits) CheckWorldCollisions();
             RenderScene(renderer, font, focusCache, controlsCache, pauseCache,
                 shipControlsCache, statusCache, routeCache, scanCache, healthCache, scoreCache,
                 helpCaches, planetNameCaches, moonNameCaches, journalCaches,
