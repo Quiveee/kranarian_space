@@ -342,13 +342,13 @@ bool MissilePathPointHasClearance(double x, double z, int targetMoonIndex) {
     // Match the ship route's inflated celestial safety corridors, but allow a
     // Kr-1B to enter the final target moon instead of treating it as a wall.
     double clearance = std::sqrt(x * x + z * z) -
-        (currentSystem.centralClearance + 6.0);
+        (currentSystem.centralClearance + 22.0);
     for (int i = 0; i < activePlanetCount; ++i) {
         const WorldPoint body = PlanetWorldPosition(i);
         const double dx = x - body.x;
         const double dz = z - body.z;
         clearance = std::min(clearance, std::sqrt(dx * dx + dz * dz) -
-            (planets[i].baseSize + 6.0));
+            (planets[i].baseSize + 22.0));
     }
     for (int i = 0; i < activeMoonCount; ++i) {
         if (i == targetMoonIndex) continue;
@@ -356,7 +356,7 @@ bool MissilePathPointHasClearance(double x, double z, int targetMoonIndex) {
         const double dx = x - body.x;
         const double dz = z - body.z;
         clearance = std::min(clearance, std::sqrt(dx * dx + dz * dz) -
-            (moons[i].baseSize + 6.0));
+            (moons[i].baseSize + 22.0));
     }
     return clearance > 0.0;
 }
