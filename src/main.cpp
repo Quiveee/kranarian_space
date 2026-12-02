@@ -572,9 +572,10 @@ int main(int, char**) {
                 const double boostMultiplier = shipBoostTime > 0.0
                     ? SHIP_BOOST_MULTIPLIER * ionBoostMultiplier : 1.0;
                 const double warpMultiplier = warpCellTime > 0.0 ? 2.5 : 1.0;
+                const double autopilotSpeedScale = autopilotEnabled ? autopilotThrottle : 1.0;
                 const double maxStep = SHIP_MOVE_SPEED * engineSpeedMultiplier *
                                        warpMultiplier * advancedSettings.shipThrustSpeedMultiplier *
-                                       simulationDelta * boostMultiplier;
+                                       simulationDelta * boostMultiplier * autopilotSpeedScale;
                 if (!orbitingDestination && distance > 0.001) {
                     const double desiredHeading = std::atan2(dz, dx);
                     double headingError = std::atan2(
@@ -595,15 +596,14 @@ int main(int, char**) {
                         headingError);
                     const double sharpTurnThreshold = PI / 4.0;
 
-                    // Large corrections use the full configured turn rate immediately.
-                    // Inside 45 degrees, ease the rate down so the ship settles cleanly.
-                    if (absHeadingError > sharpTurnThreshold ||
-                        shipTurnRate * desiredTurnRate < 0.0) {
-                        shipTurnRate = desiredTurnRate;
-                    } else {
-                        const double turnResponse = 1.0 - std::exp(-18.0 * simulationDelta);
-                        shipTurnRate += (desiredTurnRate - shipTurnRate) * turnResponse;
-                    }
+                    // Angular velocity changes under finite acceleration instead
+                    // of snapping, giving the ship a predictable turning response.
+                    const double turnAcceleration =
+                        SHIP_TURN_ACCELERATION * turnMultiplier;
+                    const double maxTurnChange = turnAcceleration * simulationDelta;
+                    const double requestedTurnChange = desiredTurnRate - shipTurnRate;
+                    shipTurnRate += std::max(-maxTurnChange,
+                        std::min(maxTurnChange, requestedTurnChange));
 
                     double turnStep = shipTurnRate * simulationDelta;
                     if (std::abs(turnStep) > absHeadingError) turnStep = headingError;
