@@ -402,7 +402,7 @@ void RegisterImpact(int bodyId, double centerX, double centerZ, double radius) {
         routeStatus = hullDamage == 0
             ? "Deflector shield absorbed impact"
             : (shipHealth > 0 ? "Impact! Hull integrity reduced"
-                              : "Ship destroyed! Press R to repair");
+                              : "Ship destroyed! Press X to repair");
     }
     if (shipHealth <= 0) {
         autopilotEnabled = false;
@@ -990,6 +990,7 @@ void UpdateShipBoost(double realDeltaSeconds) {
 }
 
 void RepairShip() {
+    fastForwardOrbits = false;
     shipHealth = shipMaxHealth;
     shipShield = shipMaxShield;
     shieldRegenDelaySeconds = 0.0;
