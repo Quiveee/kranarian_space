@@ -43,9 +43,9 @@ constexpr double ENEMY_DETECTION_RANGE = 280.0;
 constexpr int ENEMY_COUNT = 3;
 constexpr int ENEMY_PLANET_IMPACT_HP = 5;
 constexpr double MOON_SCAN_SECONDS = 5.0;
-constexpr double SHIP_MAX_TURN_RATE = 1.20; // radians per simulation second
-constexpr double SHIP_TURN_ACCELERATION = 3.0; // radians per simulation second squared
-constexpr double SHIP_TURN_DAMPING = 1.15;
+constexpr double SHIP_MAX_TURN_RATE = 6.5; // radians per real-time second at 1x handling
+constexpr double SHIP_TURN_ACCELERATION = 120.0; // responsive angular slew for high-rate corrections
+constexpr double SHIP_TURN_DAMPING = 6.5;
 
 struct Point { int x; int y; };
 struct WorldPoint { double x; double z; };
@@ -131,10 +131,31 @@ struct EnemyShip {
     Point lastScreenPos;
     int lastScreenRadius;
 };
+enum class RadarTargetType { None = -1, EnemyShip = 0, Moon = 1 };
+enum class MissileVariant { Kr1E = 0, Kr1B = 1 };
+
+struct GuidedMissile {
+    WorldPoint position = {0.0, 0.0};
+    WorldPoint velocity = {0.0, 0.0};
+    double heading = 0.0;
+    double speed = 680.0;
+    double maxTurnRate = 3.8;
+    double life = 14.0;
+    double maxLife = 14.0;
+    double replanElapsed = 0.0;
+    double trailSampleElapsed = 0.0;
+    int targetIndex = -1;
+    MissileVariant variant = MissileVariant::Kr1E;
+    std::size_t routeIndex = 0;
+    bool active = true;
+    std::vector<WorldPoint> route;
+    std::vector<WorldPoint> trail;
+};
+
 struct Projectile {
     WorldPoint position;
     WorldPoint velocity;
-    double life;       // Remaining real-world seconds, independent of slow motion.
+    double life;       // Remaining real-world seconds, independent of orbital time.
     double maxLife;
     SDL_Color color;
 };
