@@ -203,7 +203,7 @@ bool BuildInitialHeadingTangent(const std::vector<WorldPoint>& path,
             candidate.reserve(static_cast<std::size_t>(samples) + path.size());
             candidate.push_back(startPoint);
             WorldPoint previous = startPoint;
-            bool clear = RoutePointHasClearance(startPoint);
+            bool clear = RoutePointHasClearance(startPoint.x, startPoint.z);
             for (int i = 1; clear && i <= samples; ++i) {
                 const double angle = startAngle + sweep *
                     (static_cast<double>(i) / samples);
@@ -502,7 +502,7 @@ bool RecalculateDestinationRoute() {
             orbitEntry.x - tangent.x * tangentLead,
             orbitEntry.z - tangent.z * tangentLead
         };
-        if (!RoutePointHasClearance(tangentStaging) ||
+        if (!RoutePointHasClearance(tangentStaging.x, tangentStaging.z) ||
             !RouteSegmentHasClearance(tangentStaging, orbitEntry)) continue;
 
         std::vector<WorldPoint> rawRoute;
