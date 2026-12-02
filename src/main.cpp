@@ -568,6 +568,7 @@ int main(int, char**) {
             UpdateShipBoost(deltaSeconds);
             UpdateUpgradeSystems(deltaSeconds);
             UpdateActiveRadar(deltaSeconds);
+            UpdateRadarMissilePreview(deltaSeconds);
             UpdateGuidedMissiles(deltaSeconds);
             if (!fastForwardOrbits && shipHealth > 0 && autopilotEnabled)
                 UpdateAutopilotTarget(deltaSeconds);
