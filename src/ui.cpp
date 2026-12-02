@@ -5,6 +5,7 @@
 #include "solar_system/system_generator.h"
 #include "solar_system/mod_manager.h"
 #include "settings.h"
+#include "solar_system/upgrades.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -25,6 +26,11 @@ namespace {
     SDL_Rect upgradeHudButtonRect = {-10000, -10000, 0, 0};
     bool upgradeShopOpen = false;
     std::string upgradeShopStatus;
+    int upgradeShopCategory = 0;
+    double upgradeShopScrollPosition = 0.0;
+    double upgradeShopScrollTarget = 0.0;
+    int upgradeShopLastWidth = 860;
+    int upgradeShopLastHeight = 600;
     int menuMouseX = -1;
     int menuMouseY = -1;
     ScreenState modsReturnScreen = ScreenState::MainMenu;
@@ -739,7 +745,10 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         (orbitMotionEnabled ? "ON" : "OFF") + "  |  Autopilot: " +
         (autopilotEnabled ? "ON" : (orbitingDestination ? "ORBIT" : "OFF")) +
         "  |  Camera: " + cameraMode +
-        "  |  " + boostText + "  |  HP: " + std::to_string(shipHealth) + "/3";
+        "  |  " + boostText + "  |  HP: " + std::to_string(shipHealth) + "/" +
+        std::to_string(shipMaxHealth) + "  |  SH: " +
+        std::to_string(static_cast<int>(std::ceil(shipShield))) + "/" +
+        std::to_string(static_cast<int>(shipMaxShield));
     DrawTextCached(renderer, font, statusCache, statusText, hudColor, width - 15, 15, true);
 
     if (isPaused) {
@@ -1741,140 +1750,377 @@ bool HandleGalaxyHudClick(int x,int y,int width,int height) {
 
 
 namespace {
-SDL_Rect UpgradeShopPanelRect(int cx, int cy) { return {cx - 390, cy - 250, 780, 500}; }
-SDL_Rect UpgradeShopCloseRect(int cx, int cy) { return {cx + 344, cy - 235, 30, 28}; }
-SDL_Rect UpgradeShopBuyRect(int cx, int cy, int index) {
-    return {cx + 255, cy - 162 + index * 86, 110, 32};
-}
-int UpgradeCost(int index, int level) {
-    const int baseCost[4] = {2, 3, 2, 3};
-    const int nextLevel = level + 1;
-    return baseCost[index] * nextLevel * nextLevel;
-}
-void ApplyUpgradeLevel(int index) {
-    if (index == 0) engineSpeedMultiplier = 1.0 + 0.12 * engineUpgradeLevel;
-    else if (index == 1) weaponFireRateMultiplier = 1.0 + 0.20 * weaponUpgradeLevel;
-    else if (index == 2) laserProjectileLifetime =
-        LASER_PROJECTILE_LIFETIME * (1.0 + 0.25 * laserUpgradeLevel);
-    else if (index == 3) enemyAutoLockRange = 160.0 * (1.0 + 0.20 * targetLockUpgradeLevel);
+SDL_Rect UpgradeShopPanelRect(int width, int height) {
+    const int panelWidth = std::min(860, std::max(420, width - 20));
+    const int panelHeight = std::min(600, std::max(360, height - 20));
+    return {(width - panelWidth) / 2, (height - panelHeight) / 2,
+            panelWidth, panelHeight};
 }
 
+SDL_Rect UpgradeShopCloseRect(const SDL_Rect& panel) {
+    return {panel.x + panel.w - 43, panel.y + 13, 28, 28};
+}
+
+SDL_Rect UpgradeShopTabRect(const SDL_Rect& panel, int tab) {
+    const int gap = 6;
+    const int tabWidth = (panel.w - 36 - gap * 4) / 5;
+    return {panel.x + 18 + tab * (tabWidth + gap), panel.y + 91, tabWidth, 30};
+}
+
+SDL_Rect UpgradeShopViewport(const SDL_Rect& panel) {
+    return {panel.x + 16, panel.y + 132, panel.w - 32, panel.h - 184};
+}
+
+SDL_Rect UpgradeShopScrollUpRect(const SDL_Rect& panel) {
+    return {panel.x + panel.w - 104, panel.y + panel.h - 40, 38, 27};
+}
+
+SDL_Rect UpgradeShopScrollDownRect(const SDL_Rect& panel) {
+    return {panel.x + panel.w - 58, panel.y + panel.h - 40, 38, 27};
+}
+
+SDL_Rect UpgradeShopBuyRect(const SDL_Rect& card) {
+    return {card.x + card.w - 101, card.y + 18, 87, 32};
+}
+
+std::vector<int> VisibleUpgradeShopItems() {
+    std::vector<int> visible;
+    const std::vector<UpgradeShopItem>& items = UpgradeShopCatalog();
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (upgradeShopCategory == 0 ||
+            static_cast<int>(items[i].category) == upgradeShopCategory) {
+            visible.push_back(static_cast<int>(i));
+        }
+    }
+    return visible;
+}
+
+int UpgradeShopMaxScroll(const SDL_Rect& viewport, std::size_t itemCount) {
+    const int visibleRows = std::max(1, (viewport.h + 8) / 76);
+    return std::max(0, static_cast<int>(itemCount) - visibleRows);
+}
+
+void ClampUpgradeShopScroll(const SDL_Rect& viewport,
+                            const std::vector<int>& visibleItems) {
+    const double maximum =
+        static_cast<double>(UpgradeShopMaxScroll(viewport, visibleItems.size()));
+    upgradeShopScrollTarget = std::max(0.0,
+        std::min(maximum, upgradeShopScrollTarget));
+    upgradeShopScrollPosition = std::max(0.0,
+        std::min(maximum, upgradeShopScrollPosition));
+}
+
+const char* UpgradeCategoryLabel(int category, bool compact) {
+    static const char* fullLabels[5] = {
+        "ALL", "FLIGHT & THRUSTERS", "WEAPONS & DEFENSE",
+        "SENSORS & ECONOMY", "CONSUMABLES"
+    };
+    static const char* compactLabels[5] = {
+        "ALL", "FLIGHT", "WEAPONS", "SENSORS", "ITEMS"
+    };
+    if (category < 0 || category >= 5) return "ALL";
+    return compact ? compactLabels[category] : fullLabels[category];
+}
+
+std::string UpgradeShopTierLabel(int index) {
+    const int level = UpgradeShopItemLevel(index);
+    return level < 0 ? "SINGLE-USE" : "Lv. " + std::to_string(level) + " / 5";
+}
+
+std::string UpgradeShopButtonLabel(int index) {
+    if (index == 9) return shipHealth < shipMaxHealth ? "USE" : "HULL FULL";
+    if (index == 10) {
+        if (warpCellPendingActivation) return "QUEUED";
+        if (warpCellTime > 0.0) return "ACTIVE";
+        return "USE";
+    }
+    return UpgradeShopItemLevel(index) >= 5 ? "MAXED" : "BUY";
+}
+
+bool UpgradeShopButtonEnabled(int index) {
+    if (index == 9) return shipHealth < shipMaxHealth;
+    if (index == 10) return !warpCellPendingActivation && warpCellTime <= 0.0;
+    return UpgradeShopItemLevel(index) >= 0 && UpgradeShopItemLevel(index) < 5;
+}
+
+void DrawUpgradeShopCard(SDL_Renderer* renderer, TTF_Font* font,
+                         const SDL_Rect& card, int itemIndex) {
+    const std::vector<UpgradeShopItem>& items = UpgradeShopCatalog();
+    if (itemIndex < 0 || itemIndex >= static_cast<int>(items.size())) return;
+    const UpgradeShopItem& item = items[static_cast<std::size_t>(itemIndex)];
+    const bool hovered = InRect(card, menuMouseX, menuMouseY);
+
+    SDL_SetRenderDrawColor(renderer, hovered ? 24 : 11, hovered ? 49 : 29,
+                           hovered ? 72 : 47, 250);
+    SDL_RenderFillRect(renderer, &card);
+    SDL_SetRenderDrawColor(renderer, hovered ? 135 : 63, hovered ? 196 : 118,
+                           hovered ? 235 : 165, 255);
+    SDL_RenderDrawRect(renderer, &card);
+
+    const SDL_Rect badge = {card.x + 10, card.y + 10, 45, 45};
+    SDL_SetRenderDrawColor(renderer, 28, 57, 83, 255);
+    SDL_RenderFillRect(renderer, &badge);
+    SDL_SetRenderDrawColor(renderer, 83, 183, 240, 255);
+    SDL_RenderDrawRect(renderer, &badge);
+    DrawMenuText(renderer, font, item.icon, badge.x + badge.w / 2,
+                 badge.y + 13, {145, 222, 255, 255});
+
+    const int detailWidth = std::max(90, card.w - 300);
+    DrawMenuTextLeft(renderer, font, FitTail(font, item.name, detailWidth),
+                     card.x + 66, card.y + 7, {226, 239, 251, 255});
+    DrawMenuTextLeft(renderer, font, FitTail(font, item.preview, detailWidth),
+                     card.x + 66, card.y + 35, {143, 190, 218, 255});
+
+    DrawMenuText(renderer, font, UpgradeShopTierLabel(itemIndex),
+                 card.x + card.w - 205, card.y + 7, {255, 222, 160, 255});
+    const std::string cost = UpgradeShopItemLevel(itemIndex) >= 5
+        ? "MAX TIER"
+        : "COST  " + std::to_string(UpgradeShopItemCost(itemIndex)) + " COINS";
+    DrawMenuText(renderer, font, cost, card.x + card.w - 205,
+                 card.y + 36, {255, 194, 119, 255});
+
+    const SDL_Rect button = UpgradeShopBuyRect(card);
+    const bool enabled = UpgradeShopButtonEnabled(itemIndex);
+    SDL_SetRenderDrawColor(renderer, enabled ? 37 : 30, enabled ? 104 : 52,
+                           enabled ? 137 : 64, enabled ? 255 : 170);
+    SDL_RenderFillRect(renderer, &button);
+    SDL_SetRenderDrawColor(renderer, enabled ? 130 : 88, enabled ? 214 : 111,
+                           enabled ? 250 : 132, 255);
+    SDL_RenderDrawRect(renderer, &button);
+    DrawMenuText(renderer, font, UpgradeShopButtonLabel(itemIndex),
+                 button.x + button.w / 2, button.y + 9,
+                 enabled ? SDL_Color{235, 247, 255, 255}
+                         : SDL_Color{153, 169, 184, 255});
+}
 } // namespace
 
 void ToggleUpgradeShop() {
     if (IsSystemOverlayOpen()) return;
-    if (upgradeShopOpen) { upgradeShopOpen = false; return; }
+    if (upgradeShopOpen) {
+        upgradeShopOpen = false;
+        if (warpCellPendingActivation) {
+            ActivatePendingWarpCell();
+            routeStatus = "WARP CELL ACTIVE: super-speed for 15 seconds";
+            SaveGame();
+        }
+        return;
+    }
     if (screenState != ScreenState::Playing) return;
     isDragging = false;
     isGuidingShip = false;
     SDL_CaptureMouse(SDL_FALSE);
     upgradeShopStatus.clear();
+    upgradeShopCategory = 0;
+    upgradeShopScrollPosition = upgradeShopScrollTarget = 0.0;
     upgradeShopOpen = true;
 }
-bool IsUpgradeShopOpen() { return upgradeShopOpen; }
+
+bool IsUpgradeShopOpen() {
+    return upgradeShopOpen;
+}
+
+void HandleUpgradeShopWheel(int wheelY) {
+    if (!upgradeShopOpen || wheelY == 0) return;
+    const SDL_Rect panel = UpgradeShopPanelRect(upgradeShopLastWidth,
+                                                upgradeShopLastHeight);
+    const SDL_Rect viewport = UpgradeShopViewport(panel);
+    const std::vector<int> visible = VisibleUpgradeShopItems();
+    ClampUpgradeShopScroll(viewport, visible);
+    upgradeShopScrollTarget -= static_cast<double>(wheelY) * 1.35;
+    ClampUpgradeShopScroll(viewport, visible);
+}
+
 void DrawUpgradeShop(SDL_Renderer* renderer, TTF_Font* font, int width, int height) {
     if (!upgradeShopOpen) return;
-    const int cx = width / 2, cy = height / 2;
-    const SDL_Rect panel = UpgradeShopPanelRect(cx, cy);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(renderer, 2, 5, 15, 205);
-    SDL_Rect shade = {0, 0, width, height};
-    SDL_RenderFillRect(renderer, &shade);
-    SDL_SetRenderDrawColor(renderer, 7, 17, 36, 252);
-    SDL_RenderFillRect(renderer, &panel);
-    SDL_SetRenderDrawColor(renderer, 95, 165, 219, 255);
-    SDL_RenderDrawRect(renderer, &panel);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
-    DrawMenuText(renderer, font, "COIN UPGRADE SHOP", cx, panel.y + 20, {151, 222, 255, 255});
-    DrawMenuText(renderer, font, "COINS AVAILABLE: " +
-                 (advancedSettings.sandboxInfiniteCoins ? std::string("INFINITE") : std::to_string(coins)),
-                 cx, panel.y + 50, {255, 218, 135, 255});
-    DrawSmallButton(renderer, font, UpgradeShopCloseRect(cx, cy), "X");
+    upgradeShopLastWidth = width;
+    upgradeShopLastHeight = height;
 
-    const char* names[4] = {
-        "ENGINE SPEED", "WEAPON FIRE RATE", "LASER LIFETIME / RANGE", "TARGET LOCK RANGE"
-    };
-    const char* descriptions[4] = {
-        "+12% cruise and boost speed per level",
-        "+20% firing rate per level",
-        "+25% laser lifetime and range per level",
-        "+20% automatic enemy lock distance per level"
-    };
-    const int levels[4] = {
-        engineUpgradeLevel, weaponUpgradeLevel, laserUpgradeLevel, targetLockUpgradeLevel
-    };
-    for (int i = 0; i < 4; ++i) {
-        SDL_Rect card = {panel.x + 16, cy - 172 + i * 86, panel.w - 32, 74};
-        const bool hovered = InRect(card, menuMouseX, menuMouseY);
-        SDL_SetRenderDrawColor(renderer, hovered ? 21 : 12, hovered ? 48 : 31,
-                               hovered ? 75 : 52, 250);
-        SDL_RenderFillRect(renderer, &card);
-        SDL_SetRenderDrawColor(renderer, hovered ? 112 : 60, hovered ? 188 : 112,
-                               hovered ? 236 : 165, 255);
-        SDL_RenderDrawRect(renderer, &card);
-        DrawMenuTextLeft(renderer, font, names[i], panel.x + 24, card.y + 7,
-                         {220, 237, 252, 255});
-        DrawMenuTextLeft(renderer, font, descriptions[i], panel.x + 24, card.y + 34,
-                         {145, 183, 211, 255});
-        const int level = levels[i];
-        DrawMenuText(renderer, font, "Lv " + std::to_string(level) + "/5",
-                     cx + 78, card.y + 8, {255, 220, 150, 255});
-        if (level >= 5) {
-            DrawMenuText(renderer, font, "MAX LEVEL", cx + 274, card.y + 39,
-                         {123, 226, 177, 255});
-        } else {
-            DrawMenuText(renderer, font, "Cost: " + std::to_string(UpgradeCost(i, level)),
-                         cx + 160, card.y + 39, {255, 204, 125, 255});
-            DrawSmallButton(renderer, font, UpgradeShopBuyRect(cx, cy, i), "BUY");
-        }
+    const SDL_Rect panel = UpgradeShopPanelRect(width, height);
+    const SDL_Rect viewport = UpgradeShopViewport(panel);
+    const std::vector<int> visible = VisibleUpgradeShopItems();
+    ClampUpgradeShopScroll(viewport, visible);
+    upgradeShopScrollPosition +=
+        (upgradeShopScrollTarget - upgradeShopScrollPosition) * 0.28;
+    if (std::abs(upgradeShopScrollTarget - upgradeShopScrollPosition) < 0.01) {
+        upgradeShopScrollPosition = upgradeShopScrollTarget;
     }
-    if (!upgradeShopStatus.empty())
-        DrawMenuText(renderer, font, upgradeShopStatus, cx, panel.y + panel.h - 26,
-                     {255, 150, 125, 255});
-    else
-        DrawMenuText(renderer, font, "Press U or ESC to close", cx, panel.y + panel.h - 26,
-                     {132, 166, 196, 255});
+
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 2, 5, 15, 220);
+    const SDL_Rect shade = {0, 0, width, height};
+    SDL_RenderFillRect(renderer, &shade);
+    SDL_SetRenderDrawColor(renderer, 6, 15, 32, 252);
+    SDL_RenderFillRect(renderer, &panel);
+    SDL_SetRenderDrawColor(renderer, 91, 164, 220, 255);
+    SDL_RenderDrawRect(renderer, &panel);
+    const SDL_Rect accent = {panel.x + 1, panel.y + 1, panel.w - 2, 4};
+    SDL_SetRenderDrawColor(renderer, 80, 193, 255, 255);
+    SDL_RenderFillRect(renderer, &accent);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+
+    DrawMenuTextLeft(renderer, font, "STARSHIP SYSTEMS // MODULE MARKET",
+                     panel.x + 20, panel.y + 14, {151, 222, 255, 255});
+    DrawMenuTextLeft(renderer, font,
+        "COINS  " + (advancedSettings.sandboxInfiniteCoins
+            ? std::string("INFINITE") : std::to_string(coins)) +
+        "     HULL  " + std::to_string(shipHealth) + "/" +
+            std::to_string(shipMaxHealth),
+        panel.x + 20, panel.y + 47, {255, 219, 153, 255});
+
+    const std::string boostStatus = warpCellTime > 0.0
+        ? "WARP " + std::to_string(static_cast<int>(std::ceil(warpCellTime))) + "s"
+        : (shipBoostTime > 0.0 ? "BOOST ACTIVE"
+            : (shipBoostCooldown > 0.0 ? "BOOST CD" : "BOOST READY"));
+    const std::string shieldStatus = shipMaxShield > 0.0
+        ? "SHIELD " + std::to_string(static_cast<int>(std::ceil(shipShield))) + "/" +
+            std::to_string(static_cast<int>(shipMaxShield))
+        : "SHIELD OFF";
+    DrawMenuTextLeft(renderer, font, boostStatus + "  |  " + shieldStatus,
+                     panel.x + panel.w - 258, panel.y + 47,
+                     {150, 222, 196, 255});
+    DrawSmallButton(renderer, font, UpgradeShopCloseRect(panel), "X");
+
+    const bool compactTabs = panel.w < 700;
+    for (int tab = 0; tab < 5; ++tab) {
+        const SDL_Rect rect = UpgradeShopTabRect(panel, tab);
+        const bool selected = upgradeShopCategory == tab;
+        const bool hovered = InRect(rect, menuMouseX, menuMouseY);
+        SDL_SetRenderDrawColor(renderer, selected ? 37 : (hovered ? 27 : 12),
+                               selected ? 91 : (hovered ? 58 : 35),
+                               selected ? 131 : (hovered ? 87 : 58), 255);
+        SDL_RenderFillRect(renderer, &rect);
+        SDL_SetRenderDrawColor(renderer, selected ? 128 : 70,
+                               selected ? 208 : 132, selected ? 255 : 182, 255);
+        SDL_RenderDrawRect(renderer, &rect);
+        DrawMenuText(renderer, font, UpgradeCategoryLabel(tab, compactTabs),
+                     rect.x + rect.w / 2, rect.y + 8,
+                     selected ? SDL_Color{240, 249, 255, 255}
+                              : SDL_Color{174, 199, 220, 255});
+    }
+
+    SDL_SetRenderDrawColor(renderer, 10, 22, 38, 255);
+    SDL_RenderFillRect(renderer, &viewport);
+    SDL_Rect previousClip;
+    SDL_RenderGetClipRect(renderer, &previousClip);
+    const SDL_bool clipWasEnabled = SDL_RenderIsClipEnabled(renderer);
+    SDL_RenderSetClipRect(renderer, &viewport);
+
+    const int rowStep = 76;
+    for (std::size_t i = 0; i < visible.size(); ++i) {
+        const int y = viewport.y + static_cast<int>(std::lround(
+            (static_cast<double>(i) - upgradeShopScrollPosition) * rowStep));
+        const SDL_Rect card = {viewport.x, y, viewport.w, 66};
+        if (card.y + card.h < viewport.y || card.y > viewport.y + viewport.h) continue;
+        DrawUpgradeShopCard(renderer, font, card, visible[i]);
+    }
+
+    if (clipWasEnabled) SDL_RenderSetClipRect(renderer, &previousClip);
+    else SDL_RenderSetClipRect(renderer, nullptr);
+
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 39, 70, 94, 255);
+    SDL_RenderDrawLine(renderer, panel.x + 16, panel.y + panel.h - 48,
+                       panel.x + panel.w - 16, panel.y + panel.h - 48);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+
+    DrawMenuTextLeft(renderer, font,
+        upgradeShopStatus.empty()
+            ? "U / ESC: close  |  Wheel or arrows: browse modules"
+            : upgradeShopStatus,
+        panel.x + 20, panel.y + panel.h - 33,
+        upgradeShopStatus.empty() ? SDL_Color{137, 174, 205, 255}
+                                  : SDL_Color{255, 167, 132, 255});
+    DrawSmallButton(renderer, font, UpgradeShopScrollUpRect(panel), "UP");
+    DrawSmallButton(renderer, font, UpgradeShopScrollDownRect(panel), "DOWN");
+
+    const int firstItem = visible.empty() ? 0 :
+        static_cast<int>(std::floor(upgradeShopScrollPosition)) + 1;
+    const int lastItem = std::min(static_cast<int>(visible.size()),
+        static_cast<int>(std::floor(upgradeShopScrollPosition)) +
+        std::max(1, (viewport.h + 8) / rowStep));
+    DrawMenuText(renderer, font,
+        visible.empty() ? "NO MODULES"
+            : ("ITEMS " + std::to_string(firstItem) + "-" +
+               std::to_string(lastItem) + " / " + std::to_string(visible.size())),
+        panel.x + panel.w / 2, panel.y + panel.h - 32,
+        {157, 191, 216, 255});
+    if (UpgradeShopMaxScroll(viewport, visible.size()) == 0) {
+        upgradeShopScrollPosition = upgradeShopScrollTarget = 0.0;
+    }
 }
 
 bool HandleUpgradeShopClick(int x, int y, int width, int height) {
     if (!upgradeShopOpen) return false;
-    const int cx = width / 2, cy = height / 2;
-    if (InRect(UpgradeShopCloseRect(cx, cy), x, y)) {
+    menuMouseX = x;
+    menuMouseY = y;
+    const SDL_Rect panel = UpgradeShopPanelRect(width, height);
+    const SDL_Rect viewport = UpgradeShopViewport(panel);
+
+    if (InRect(UpgradeShopCloseRect(panel), x, y)) {
         PlaySound(SoundEffect::UiClick);
         ToggleUpgradeShop();
         return true;
     }
-    int* levels[4] = {
-        &engineUpgradeLevel, &weaponUpgradeLevel, &laserUpgradeLevel, &targetLockUpgradeLevel
-    };
-    for (int i = 0; i < 4; ++i) {
-        if (!InRect(UpgradeShopBuyRect(cx, cy, i), x, y)) continue;
-        if (*levels[i] >= 5) {
-            upgradeShopStatus = "This upgrade is already at maximum level";
+    for (int tab = 0; tab < 5; ++tab) {
+        if (InRect(UpgradeShopTabRect(panel, tab), x, y)) {
+            upgradeShopCategory = tab;
+            upgradeShopScrollPosition = upgradeShopScrollTarget = 0.0;
+            PlaySound(SoundEffect::UiClick);
             return true;
         }
-        const int cost = UpgradeCost(i, *levels[i]);
-        if (!advancedSettings.sandboxInfiniteCoins && coins < cost) {
-            upgradeShopStatus = "Not enough coins";
-            return true;
-        }
+    }
+
+    const std::vector<int> visible = VisibleUpgradeShopItems();
+    ClampUpgradeShopScroll(viewport, visible);
+    if (InRect(UpgradeShopScrollUpRect(panel), x, y)) {
+        upgradeShopScrollTarget = std::max(0.0, upgradeShopScrollTarget - 1.0);
         PlaySound(SoundEffect::UiClick);
-        if (!advancedSettings.sandboxInfiniteCoins) coins -= cost;
-        ++(*levels[i]);
-        ApplyUpgradeLevel(i);
-        SaveGame();
-        static const char* upgradeNames[4] = {
-            "Engine Speed", "Weapon Fire Rate", "Laser Range", "Target Lock Range"
-        };
-        upgradeShopStatus = std::string("Purchased ") + upgradeNames[i];
+        return true;
+    }
+    if (InRect(UpgradeShopScrollDownRect(panel), x, y)) {
+        upgradeShopScrollTarget = std::min(
+            static_cast<double>(UpgradeShopMaxScroll(viewport, visible.size())),
+            upgradeShopScrollTarget + 1.0);
+        PlaySound(SoundEffect::UiClick);
+        return true;
+    }
+
+    const int rowStep = 76;
+    for (std::size_t row = 0; row < visible.size(); ++row) {
+        const int cardY = viewport.y + static_cast<int>(std::lround(
+            (static_cast<double>(row) - upgradeShopScrollPosition) * rowStep));
+        const SDL_Rect card = {viewport.x, cardY, viewport.w, 66};
+        if (card.y + card.h < viewport.y || card.y > viewport.y + viewport.h ||
+            !InRect(UpgradeShopBuyRect(card), x, y)) continue;
+
+        const int itemIndex = visible[row];
+        if (!UpgradeShopButtonEnabled(itemIndex)) {
+            upgradeShopStatus = itemIndex == 9 ? "Hull integrity is already full"
+                : (itemIndex == 10 ? "Warp Cell is already queued or active"
+                                   : "This module is already at maximum tier");
+            return true;
+        }
+
+        std::string result;
+        if (PurchaseUpgradeShopItem(itemIndex, result)) {
+            PlaySound(SoundEffect::UiClick);
+            upgradeShopStatus = result;
+            SaveGame();
+        } else {
+            upgradeShopStatus = result.empty() ? "Purchase unavailable" : result;
+        }
         return true;
     }
     return true;
 }
+
 bool HandleUpgradeHudClick(int x, int y, int width, int height) {
     (void)height;
     if (screenState != ScreenState::Playing || upgradeShopOpen) return false;
-    if (InRect(upgradeHudButtonRect, x, y)) { ToggleUpgradeShop(); return true; }
+    if (InRect(upgradeHudButtonRect, x, y)) {
+        ToggleUpgradeShop();
+        return true;
+    }
     return false;
 }
 
@@ -2022,7 +2268,7 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
         DrawMenuButton(renderer,font,cx,cy,275,"BACK");
     }
     if (screenState == ScreenState::MainMenu || screenState == ScreenState::Paused)
-        DrawMenuText(renderer, font, "v10.1 Hotfix 1", 118, height - 28,
+        DrawMenuText(renderer, font, "v10.1 SM — Expanded Shop", 118, height - 28,
                      {139, 188, 225, 255});
 }
 
