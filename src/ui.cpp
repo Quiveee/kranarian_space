@@ -914,6 +914,9 @@ std::string advancedNumericBuffer;
 bool advancedNumericInvalid = false;
 ScreenState settingsReturnScreen = ScreenState::MainMenu;
 
+double AdvancedSliderValue(int index);
+void SetAdvancedSliderValue(int index, double value);
+
 void CancelAdvancedNumericEdit() {
     if (activeAdvancedNumericField < 0) return;
     activeAdvancedNumericField = -1;
