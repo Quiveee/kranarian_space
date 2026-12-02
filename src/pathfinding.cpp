@@ -138,7 +138,7 @@ bool FindSafeRoute(const WorldPoint& start, const WorldPoint& goal,
 
     // String-pull the grid path into longer straight legs. Sample every few
     // world units so smoothing cannot cut through the inflated obstacle zones.
-    const auto segmentSafe = [](const WorldPoint& a, const WorldPoint& b) {
+    const auto segmentSafe = [&](const WorldPoint& a, const WorldPoint& b) {
         const double dx = b.x - a.x;
         const double dz = b.z - a.z;
         const double length = std::sqrt(dx * dx + dz * dz);
