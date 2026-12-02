@@ -1625,6 +1625,8 @@ void ApplyUpgradeLevel(int index) {
     else if (index == 3) enemyAutoLockRange = 160.0 * (1.0 + 0.20 * targetLockUpgradeLevel);
 }
 
+} // namespace
+
 void ToggleUpgradeShop() {
     if (IsSystemOverlayOpen()) return;
     if (upgradeShopOpen) { upgradeShopOpen = false; return; }
@@ -1740,9 +1742,6 @@ bool HandleUpgradeHudClick(int x, int y, int width, int height) {
     if (InRect(upgradeHudButtonRect, x, y)) { ToggleUpgradeShop(); return true; }
     return false;
 }
-
-SDL_Rect SeedFieldRect(int cx, int y) { return {cx - 210, y, 270, 32}; }
-SDL_Rect SeedRandomRect(int cx, int y) { return {cx + 70, y, 140, 32}; }
 
 SDL_Rect SeedFieldRect(int cx, int y) { return {cx - 210, y, 270, 32}; }
 SDL_Rect SeedRandomRect(int cx, int y) { return {cx + 70, y, 140, 32}; }

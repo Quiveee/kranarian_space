@@ -311,10 +311,10 @@ int main(int, char**) {
                         int renderW = 1, renderH = 1;
                         SDL_GetRendererOutputSize(renderer, &renderW, &renderH);
                         HandleMenuMouseMove(renderX, renderY, renderW);
-                    }
-                    if (IsSystemOverlayOpen()) {
-                        MoveGalaxyPointer(renderX, renderY);
-                        break;
+                        if (IsSystemOverlayOpen()) {
+                            MoveGalaxyPointer(renderX, renderY);
+                            break;
+                        }
                     }
                     if (screenState != ScreenState::Playing) break;
                     if (isDragging) {
