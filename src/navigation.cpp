@@ -797,7 +797,6 @@ void UpdateAutopilotTarget(double realDeltaSeconds) {
         ? std::min(routeWaypointIndex - 1, lastSegment) : 0;
     double nearestDistanceSquared = std::numeric_limits<double>::infinity();
     std::size_t nearestSegment = firstSegment;
-    double nearestT = 0.0;
     WorldPoint nearestPoint = routeWaypoints[firstSegment];
 
     for (std::size_t i = firstSegment; i <= lastSegment; ++i) {
@@ -818,7 +817,6 @@ void UpdateAutopilotTarget(double realDeltaSeconds) {
         if (distanceSquared < nearestDistanceSquared) {
             nearestDistanceSquared = distanceSquared;
             nearestSegment = i;
-            nearestT = t;
             nearestPoint = projected;
         }
     }
@@ -881,7 +879,7 @@ void UpdateAutopilotTarget(double realDeltaSeconds) {
         // The route's curve radius is a speed limit: at a tighter curve the
         // ship slows so v/omega never exceeds the available path curvature.
         targetThrottle = std::min(targetThrottle,
-            std::max(0.24, smallestCurveRadius / minimumRadius));
+            std::max(0.08, smallestCurveRadius / minimumRadius));
     }
 
     const double steerDx = shipTarget.x - shipPosition.x;
@@ -904,7 +902,7 @@ void UpdateAutopilotTarget(double realDeltaSeconds) {
     const double response = targetThrottle < autopilotThrottle ? 4.6 : 1.25;
     const double blend = 1.0 - std::exp(-response * realDeltaSeconds);
     autopilotThrottle += (targetThrottle - autopilotThrottle) * blend;
-    autopilotThrottle = std::max(0.24, std::min(1.0, autopilotThrottle));
+    autopilotThrottle = std::max(0.08, std::min(1.0, autopilotThrottle));
 
     const WorldPoint orbitCenter = DestinationOrbitCenter(routePlanetIndex);
     const double dx = shipPosition.x - orbitCenter.x;
