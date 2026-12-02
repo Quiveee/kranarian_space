@@ -25,6 +25,8 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
                  int width, int height, double elapsedSeconds);
 void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height);
 bool HandleMenuClick(int x, int y, int width, int height);
+bool HandleAdvancedSettingsKeyDown(SDL_Keycode key);
+bool HandleAdvancedSettingsTextInput(const char* utf8Text);
 void HandleMenuMouseMove(int x, int y, int width);
 void EndMenuMouseInteraction();
 void CloseMenuScreen();
