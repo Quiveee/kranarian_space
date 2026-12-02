@@ -2,6 +2,7 @@
 #include "solar_system/combat.h"
 #include "solar_system/navigation.h"
 #include "settings.h"
+#include "solar_system/upgrades.h"
 #include <algorithm>
 #include <fstream>
 #include <string>
@@ -74,9 +75,14 @@ bool LoadDisplaySettings() {
 bool SaveGame() {
     std::ofstream out(SavePath().c_str(), std::ios::out | std::ios::trunc);
     if (!out) return false;
-    out << "SOLAR_SYSTEM_SAVE 2\n" << score << '\n' << coins << '\n';
+    out << "SOLAR_SYSTEM_SAVE 3\n" << score << '\n' << coins << '\n';
     out << engineUpgradeLevel << ' ' << weaponUpgradeLevel << ' '
         << laserUpgradeLevel << ' ' << targetLockUpgradeLevel << '\n';
+    out << vectoredThrusterUpgradeLevel << ' ' << reinforcedHullUpgradeLevel << ' '
+        << deflectorShieldUpgradeLevel << ' ' << quantumScannerUpgradeLevel << ' '
+        << bountyDiscoveryMagnetUpgradeLevel << '\n';
+    out << shipHealth << ' ' << shipShield << ' ' << shieldRegenDelaySeconds << ' '
+        << warpCellTime << ' ' << (warpCellPendingActivation ? 1 : 0) << '\n';
     for (int i = 0; i < DISCOVERY_COUNT; ++i) out << (rewardClaimed[i] ? '1' : '0');
     out << '\n' << journalEntries.size() << '\n';
     for (const std::string& entry : journalEntries) {
@@ -96,11 +102,20 @@ bool LoadGame() {
     int loadedScore = 0;
     int loadedCoins = 0;
     if (!(in >> magic >> version) || magic != "SOLAR_SYSTEM_SAVE" ||
-        (version != 1 && version != 2)) return false;
+        version < 1 || version > 3) return false;
     if (!(in >> loadedScore >> loadedCoins)) return false;
     int loadedEngine = 0, loadedWeapon = 0, loadedLaser = 0, loadedScanner = 0;
+    int loadedVectored = 0, loadedHullUpgrade = 0, loadedShieldUpgrade = 0;
+    int loadedQuantumScanner = 0, loadedBountyMagnet = 0;
+    int loadedHull = 3, loadedPendingWarp = 0;
+    double loadedShield = 0.0, loadedShieldDelay = 0.0, loadedWarpTime = 0.0;
     if (version >= 2 &&
         !(in >> loadedEngine >> loadedWeapon >> loadedLaser >> loadedScanner)) return false;
+    if (version >= 3 &&
+        (!(in >> loadedVectored >> loadedHullUpgrade >> loadedShieldUpgrade
+               >> loadedQuantumScanner >> loadedBountyMagnet) ||
+         !(in >> loadedHull >> loadedShield >> loadedShieldDelay
+               >> loadedWarpTime >> loadedPendingWarp))) return false;
     std::string flags;
     if (!(in >> flags) || flags.size() != DISCOVERY_COUNT) return false;
     std::size_t count = 0;
@@ -118,15 +133,22 @@ bool LoadGame() {
     weaponUpgradeLevel = std::max(0, std::min(5, loadedWeapon));
     laserUpgradeLevel = std::max(0, std::min(5, loadedLaser));
     targetLockUpgradeLevel = std::max(0, std::min(5, loadedScanner));
-    engineSpeedMultiplier = 1.0 + 0.12 * engineUpgradeLevel;
-    weaponFireRateMultiplier = 1.0 + 0.20 * weaponUpgradeLevel;
-    laserProjectileLifetime = LASER_PROJECTILE_LIFETIME * (1.0 + 0.25 * laserUpgradeLevel);
-    enemyAutoLockRange = 160.0 * (1.0 + 0.20 * targetLockUpgradeLevel);
+    vectoredThrusterUpgradeLevel = std::max(0, std::min(5, loadedVectored));
+    reinforcedHullUpgradeLevel = std::max(0, std::min(5, loadedHullUpgrade));
+    deflectorShieldUpgradeLevel = std::max(0, std::min(5, loadedShieldUpgrade));
+    quantumScannerUpgradeLevel = std::max(0, std::min(5, loadedQuantumScanner));
+    bountyDiscoveryMagnetUpgradeLevel = std::max(0, std::min(5, loadedBountyMagnet));
+    ApplyUpgradeDerivedStats();
     for (int i = 0; i < DISCOVERY_COUNT; ++i) rewardClaimed[i] = flags[static_cast<std::size_t>(i)] == '1';
     journalEntries.swap(loadedJournal);
     hasSavedGame = true;
     hasActiveSession = true;
     ResetWorldForFreshSession(); // Position/camera are intentionally not serialized.
+    shipHealth = version >= 3 ? std::max(0, std::min(shipMaxHealth, loadedHull)) : shipMaxHealth;
+    shipShield = version >= 3 ? std::max(0.0, std::min(shipMaxShield, loadedShield)) : shipMaxShield;
+    shieldRegenDelaySeconds = version >= 3 ? std::max(0.0, std::min(3.0, loadedShieldDelay)) : 0.0;
+    warpCellTime = version >= 3 ? std::max(0.0, std::min(15.0, loadedWarpTime)) : 0.0;
+    warpCellPendingActivation = version >= 3 && loadedPendingWarp != 0;
     routeStatus = "Progress loaded. Ship returned to its starting point";
     return true;
 }
@@ -135,10 +157,15 @@ void StartNewGame() {
     score = 0;
     coins = 0;
     engineUpgradeLevel = weaponUpgradeLevel = laserUpgradeLevel = targetLockUpgradeLevel = 0;
-    engineSpeedMultiplier = 1.0;
-    weaponFireRateMultiplier = 1.0;
-    laserProjectileLifetime = LASER_PROJECTILE_LIFETIME;
-    enemyAutoLockRange = 160.0;
+    vectoredThrusterUpgradeLevel = reinforcedHullUpgradeLevel =
+        deflectorShieldUpgradeLevel = quantumScannerUpgradeLevel =
+        bountyDiscoveryMagnetUpgradeLevel = 0;
+    shipHealth = 3;
+    shipShield = 0.0;
+    shieldRegenDelaySeconds = 0.0;
+    warpCellTime = 0.0;
+    warpCellPendingActivation = false;
+    ApplyUpgradeDerivedStats();
     for (int i = 0; i < DISCOVERY_COUNT; ++i) rewardClaimed[i] = false;
     journalEntries.clear();
     hasActiveSession = true;
