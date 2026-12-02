@@ -558,7 +558,7 @@ int main(int, char**) {
             UpdateSystemStars(orbitMotionEnabled ? orbitalDelta : 0.0);
             UpdateEnemyShips(deltaSeconds, deltaSeconds);
             UpdateAutomaticEnemyLock();
-            UpdateEnemyAim(deltaSeconds);
+            if (!fastForwardOrbits) UpdateEnemyAim(deltaSeconds);
             UpdateProjectiles(deltaSeconds, deltaSeconds);
             weaponCooldown = std::max(0.0, weaponCooldown - deltaSeconds);
             const Uint8* keyboardState = SDL_GetKeyboardState(nullptr);
