@@ -9,5 +9,13 @@ void UpdateProjectiles(double realDeltaSeconds, double simulationDelta);
 void SelectEnemyTarget(int enemyIndex);
 void UpdateEnemyAim(double realDeltaSeconds);
 void UpdateAutomaticEnemyLock();
+void ToggleActiveRadar(bool forceOff = false);
+void UpdateActiveRadar(double realDeltaSeconds);
+void LaunchGuidedMissile();
+void UpdateGuidedMissiles(double realDeltaSeconds);
+WorldPoint RadarLockedTargetPosition();
+std::string RadarLockName();
+double RadarLockedRange();
+double RadarLockedClosureRate();
 }
 #endif
