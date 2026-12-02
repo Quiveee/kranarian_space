@@ -2270,7 +2270,7 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
         DrawMenuButton(renderer,font,cx,cy,275,"BACK");
     }
     if (screenState == ScreenState::MainMenu || screenState == ScreenState::Paused)
-        DrawMenuText(renderer, font, "v10.1 SM — Expanded Shop", 118, height - 28,
+        DrawMenuText(renderer, font, "v10.1 SM2 — Adaptive Pathfinding", 118, height - 28,
                      {139, 188, 225, 255});
 }
 
