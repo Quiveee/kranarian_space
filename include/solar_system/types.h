@@ -119,7 +119,7 @@ struct EnemyShip {
     double radius;
     bool active;
     double wobble;
-    int hullIntegrity;             // Five planet impacts; one player shot destroys it.
+    double hullIntegrity;          // Supports fractional Heavy Plasma laser damage.
     int planetImpactIntegrity;
     double respawnTimer;
     double planetHitCooldown;
