@@ -138,6 +138,7 @@ void HandleClick(int clickX, int clickY, int renderWidth, int renderHeight) {
                                            cameraYaw, cameraPitch,
                                            renderWidth / 2, renderHeight / 2,
                                            currentZoom, depth);
+        if (starScreen.x < -9000 || starScreen.y < -9000) continue;
         const int starRadius = std::max(12, static_cast<int>(star.radius * currentZoom *
             PerspectiveFactor(depth)) + 8);
         const int dx = clickX - starScreen.x;
@@ -257,6 +258,8 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         const ProjectedPoint starProjection = ProjectWorldPrecise(
             star.position.x, star.position.z, cameraYaw, cameraPitch,
             centerX, centerY, currentZoom);
+        if (!std::isfinite(starProjection.x) || !std::isfinite(starProjection.y))
+            continue;
         const double starDepth = starProjection.depth;
         const Point starScreen = {
             static_cast<int>(std::lround(starProjection.x)),
@@ -273,6 +276,12 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         double depth = 0.0;
         const Point point = Project3D(body.x, 0.0, body.z, cameraYaw, cameraPitch,
                                       centerX, centerY, currentZoom, depth);
+        if (point.x < -9000 || point.y < -9000) {
+            planets[i].lastScreenPos = point;
+            planets[i].lastScreenRadius = 0;
+            planets[i].lastDepth = depth;
+            continue;
+        }
         const int radius = std::max(2, static_cast<int>(planets[i].baseSize *
             currentZoom * PerspectiveFactor(depth)));
         planets[i].lastScreenPos = point;
@@ -289,6 +298,12 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         const WorldPoint moon = MoonWorldPosition(i);
         const ProjectedPoint projection = ProjectWorldPrecise(
             moon.x, moon.z, cameraYaw, cameraPitch, centerX, centerY, currentZoom);
+        if (!std::isfinite(projection.x) || !std::isfinite(projection.y)) {
+            moons[i].lastScreenPos = {-10000, -10000};
+            moons[i].lastScreenRadius = 0;
+            moons[i].lastDepth = projection.depth;
+            continue;
+        }
         const double depth = projection.depth;
         const Point point = {
             static_cast<int>(std::lround(projection.x)),
@@ -306,6 +321,11 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         if (!enemyShips[i].active) continue;
         const ProjectedPoint projected = ProjectWorldPrecise(enemyShips[i].position.x,
             enemyShips[i].position.z, cameraYaw, cameraPitch, centerX, centerY, currentZoom);
+        if (!std::isfinite(projected.x) || !std::isfinite(projected.y)) {
+            enemyShips[i].lastScreenPos = {-10000, -10000};
+            enemyShips[i].lastScreenRadius = 0;
+            continue;
+        }
         enemyShips[i].lastScreenPos = {static_cast<int>(std::lround(projected.x)),
                                        static_cast<int>(std::lround(projected.y))};
         enemyShips[i].lastScreenRadius = std::max(2, static_cast<int>(enemyShips[i].radius *
@@ -318,7 +338,8 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
     const ProjectedPoint shipProjection = ProjectWorldPrecise(
         shipPosition.x, shipPosition.z, cameraYaw, cameraPitch,
         centerX, centerY, currentZoom);
-    renderList.push_back({-2, shipProjection.depth,
+    if (std::isfinite(shipProjection.x) && std::isfinite(shipProjection.y))
+        renderList.push_back({-2, shipProjection.depth,
         {static_cast<int>(std::lround(shipProjection.x)),
          static_cast<int>(std::lround(shipProjection.y))},
         std::max(2, static_cast<int>(SHIP_HALF_LENGTH * currentZoom *
@@ -329,7 +350,8 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         const ProjectedPoint projected = ProjectWorld3DPrecise(
             MeteorWorldPosition(assets.meteors[i]), cameraYaw, cameraPitch,
             centerX, centerY, currentZoom);
-        if (projected.x < -50.0 || projected.x > width + 50.0 ||
+        if (!std::isfinite(projected.x) || !std::isfinite(projected.y) ||
+            projected.x < -50.0 || projected.x > width + 50.0 ||
             projected.y < -50.0 || projected.y > height + 50.0) continue;
         const int radius = std::max(1, static_cast<int>(assets.meteors[i].size *
             currentZoom * PerspectiveFactor(projected.depth)));

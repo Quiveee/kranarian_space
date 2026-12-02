@@ -270,6 +270,7 @@ void DrawMeteor(SDL_Renderer* renderer, const Meteor& meteor, int width, int hei
             center.z + std::sin(angle) * size
         };
         polygon[i] = World3ToScreenPoint(vertex, width, height);
+        if (polygon[i].x < -9000 || polygon[i].y < -9000) return;
     }
     DrawFilledPolygon(renderer, polygon, 6, {69, 76, 91, 255});
     SDL_SetRenderDrawColor(renderer, 123, 133, 151, 170);
