@@ -8,6 +8,15 @@
 
 namespace solar {
 
+Uint8 MoonRenderAlpha(int moonIndex) {
+    if (moonIndex < 0 || moonIndex >= activeMoonCount) return 128;
+    const int parent = moons[moonIndex].parentPlanet;
+    const bool focused = focusedPlanet == parent;
+    const bool inParentOrbit = orbitingDestination && routePlanetIndex == parent;
+    return (focused || inParentOrbit) ? static_cast<Uint8>(255)
+                                      : static_cast<Uint8>(128);
+}
+
 void DrawTextureCentered(SDL_Renderer* renderer, SDL_Texture* texture,
                          int centerX, int centerY, int radius, double angleDegrees) {
     if (texture == nullptr || radius <= 0) return;

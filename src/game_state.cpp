@@ -53,6 +53,7 @@ bool isGuidingShip = false;
 WorldPoint shipPosition = {-420.0,150.0};
 WorldPoint shipTarget = shipPosition;
 WorldPoint shipVelocity = {0.0, 0.0};
+double shipCruiseSpeed = SHIP_MOVE_SPEED;
 const WorldPoint initialShipPosition = {-420.0,150.0};
 double shipHeading = 0.0;
 double shipTurnRate = 0.0;

@@ -65,8 +65,9 @@ bool RouteSegmentHasClearance(const WorldPoint& a, const WorldPoint& b) {
 
 
 double CruiseSpeedPerSimulationSecond() {
-    return std::max(1.0, SHIP_MOVE_SPEED * engineSpeedMultiplier *
+    shipCruiseSpeed = std::max(1.0, SHIP_MOVE_SPEED * engineSpeedMultiplier *
         advancedSettings.shipThrustSpeedMultiplier);
+    return shipCruiseSpeed;
 }
 
 double MaximumTurnRatePerSimulationSecond() {

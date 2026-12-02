@@ -267,6 +267,15 @@ int main(int, char**) {
                         }
                         break;
                     }
+                    if (event.button.button == SDL_BUTTON_MIDDLE &&
+                        screenState == ScreenState::Playing) {
+                        Point mouse;
+                        ConvertWindowToRenderCoordinates(window, renderer,
+                            event.button.x, event.button.y, mouse.x, mouse.y);
+                        if (!radarActive) ToggleActiveRadar();
+                        LockRadarTargetAtCursor(mouse.x, mouse.y);
+                        break;
+                    }
                     if (event.button.button == SDL_BUTTON_LEFT) {
                         Point mouse;
                         ConvertWindowToRenderCoordinates(window, renderer,
@@ -569,6 +578,8 @@ int main(int, char**) {
                 FirePlayerWeapon();
             UpdateShipBoost(deltaSeconds);
             UpdateUpgradeSystems(deltaSeconds);
+            shipCruiseSpeed = std::max(1.0, SHIP_MOVE_SPEED * engineSpeedMultiplier *
+                advancedSettings.shipThrustSpeedMultiplier);
             UpdateActiveRadar(deltaSeconds);
             UpdateRadarMissilePreview(deltaSeconds);
             UpdateGuidedMissiles(deltaSeconds);
@@ -584,8 +595,7 @@ int main(int, char**) {
                     ? SHIP_BOOST_MULTIPLIER * ionBoostMultiplier : 1.0;
                 const double warpMultiplier = warpCellTime > 0.0 ? 2.5 : 1.0;
                 const double autopilotSpeedScale = autopilotEnabled ? autopilotThrottle : 1.0;
-                const double maxStep = SHIP_MOVE_SPEED * engineSpeedMultiplier *
-                                       warpMultiplier * advancedSettings.shipThrustSpeedMultiplier *
+                const double maxStep = shipCruiseSpeed * warpMultiplier *
                                        flightDelta * boostMultiplier * autopilotSpeedScale;
                 if (!orbitingDestination && distance > 0.001) {
                     const double desiredHeading = std::atan2(dz, dx);

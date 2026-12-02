@@ -67,15 +67,9 @@ void SelectEnemyTarget(int enemyIndex) {
         lockedEnemyIndex = -1;
         return;
     }
+    // Target acquisition is observational: it must not alter the pilot's course.
     lockedEnemyIndex = enemyIndex;
-    shipTarget = shipPosition; // Stop any previous route while aiming at the target.
-    autopilotEnabled = false;
-    orbitingDestination = false;
-    routePlanetIndex = -2;
-    selectedDestinationIndex = -2;
-    routeWaypoints.clear();
-    scanningMoonIndex = -1;
-    routeStatus = "Enemy locked - line up and press F to fire";
+    routeStatus = "Enemy locked - stop to align cannons, or keep flying";
 }
 
 void UpdateAutomaticEnemyLock() {
@@ -110,17 +104,34 @@ void UpdateAutomaticEnemyLock() {
 }
 
 void UpdateEnemyAim(double realDeltaSeconds) {
-    if (shipHealth <= 0 || lockedEnemyIndex < 0 || lockedEnemyIndex >= static_cast<int>(enemyShips.size())) return;
+    if (shipHealth <= 0 || lockedEnemyIndex < 0 ||
+        lockedEnemyIndex >= static_cast<int>(enemyShips.size())) return;
+
+    // Alignment assist is only allowed while genuinely stationary. A lock must
+    // never turn a ship that is following autopilot or a manual flight command.
+    const double targetDx = shipTarget.x - shipPosition.x;
+    const double targetDz = shipTarget.z - shipPosition.z;
+    const double speedSquared = shipVelocity.x * shipVelocity.x +
+                                shipVelocity.z * shipVelocity.z;
+    const bool hasAutopilotRoute = autopilotEnabled || !routeWaypoints.empty();
+    const bool hasManualTarget = isGuidingShip ||
+        targetDx * targetDx + targetDz * targetDz > 1e-6;
+    const bool moving = speedSquared > 0.25;
+    if (hasAutopilotRoute || orbitingDestination || hasManualTarget || moving) return;
+
     const EnemyShip& target = enemyShips[static_cast<std::size_t>(lockedEnemyIndex)];
     if (!target.active) { lockedEnemyIndex = -1; return; }
     const double dx = target.position.x - shipPosition.x;
     const double dz = target.position.z - shipPosition.z;
     if (dx * dx + dz * dz < 1e-8) return;
     const double desiredHeading = std::atan2(dz, dx);
-    double difference = desiredHeading - shipHeading;
-    while (difference > PI) difference -= 2.0 * PI;
-    while (difference < -PI) difference += 2.0 * PI;
-    shipHeading += difference * (1.0 - std::exp(-12.0 * std::max(0.0, realDeltaSeconds)));
+    const double difference = std::atan2(
+        std::sin(desiredHeading - shipHeading),
+        std::cos(desiredHeading - shipHeading));
+    const double blend = 1.0 - std::exp(-8.0 * std::max(0.0, realDeltaSeconds));
+    shipHeading = std::atan2(std::sin(shipHeading + difference * blend),
+                             std::cos(shipHeading + difference * blend));
+    // In-place alignment never adds thrust or changes shipVelocity/shipTarget.
 }
 
 void FirePlayerWeapon() {
@@ -131,20 +142,8 @@ void FirePlayerWeapon() {
     }
     if (weaponCooldown > 0.0) return;
 
-    WorldPoint direction = {std::cos(shipHeading), std::sin(shipHeading)};
-    // A lock turns the ship toward the selected enemy, but the cannon fires a
-    // straight ballistic bolt. It does not home after leaving the barrel.
-    if (lockedEnemyIndex >= 0 && lockedEnemyIndex < static_cast<int>(enemyShips.size()) &&
-        enemyShips[static_cast<std::size_t>(lockedEnemyIndex)].active) {
-        const WorldPoint target = enemyShips[static_cast<std::size_t>(lockedEnemyIndex)].position;
-        const double dx = target.x - shipPosition.x;
-        const double dz = target.z - shipPosition.z;
-        const double length = std::sqrt(dx * dx + dz * dz);
-        if (length > 0.001) {
-            direction = {dx / length, dz / length};
-            shipHeading = std::atan2(direction.z, direction.x);
-        }
-    }
+    // Cannon fire follows the ship's current nose; target locks never snap aim.
+    const WorldPoint direction = {std::cos(shipHeading), std::sin(shipHeading)};
 
     Projectile projectile;
     projectile.position = {shipPosition.x + direction.x * (SHIP_HALF_LENGTH + 2.0),
@@ -638,26 +637,37 @@ void AwardKr1BSeismicImpact(int moonIndex, const WorldPoint& impact) {
 
 void UpdateMissileReload(double realDeltaSeconds) {
     missileLaunchCooldown = std::max(0.0, missileLaunchCooldown - realDeltaSeconds);
+    const double kr1EReloadSeconds = MissileReloadDuration(MissileVariant::Kr1E);
+    const double kr1BReloadSeconds = MissileReloadDuration(MissileVariant::Kr1B);
     if (kr1EAmmo < kr1EMaxAmmo) {
-        if (kr1EReloadTimer <= 0.0) kr1EReloadTimer = 8.0;
+        if (kr1EReloadTimer <= 0.0) kr1EReloadTimer = kr1EReloadSeconds;
+        else kr1EReloadTimer = std::min(kr1EReloadTimer, kr1EReloadSeconds);
         kr1EReloadTimer = std::max(0.0, kr1EReloadTimer - realDeltaSeconds);
         if (kr1EReloadTimer <= 0.0) {
             ++kr1EAmmo;
-            if (kr1EAmmo < kr1EMaxAmmo) kr1EReloadTimer = 8.0;
+            if (kr1EAmmo < kr1EMaxAmmo) kr1EReloadTimer = kr1EReloadSeconds;
         }
     } else kr1EReloadTimer = 0.0;
 
     if (kr1BAmmo < kr1BMaxAmmo) {
-        if (kr1BReloadTimer <= 0.0) kr1BReloadTimer = 8.0;
+        if (kr1BReloadTimer <= 0.0) kr1BReloadTimer = kr1BReloadSeconds;
+        else kr1BReloadTimer = std::min(kr1BReloadTimer, kr1BReloadSeconds);
         kr1BReloadTimer = std::max(0.0, kr1BReloadTimer - realDeltaSeconds);
         if (kr1BReloadTimer <= 0.0) {
             ++kr1BAmmo;
-            if (kr1BAmmo < kr1BMaxAmmo) kr1BReloadTimer = 8.0;
+            if (kr1BAmmo < kr1BMaxAmmo) kr1BReloadTimer = kr1BReloadSeconds;
         }
     } else kr1BReloadTimer = 0.0;
 }
 
 } // namespace
+
+double MissileReloadDuration(MissileVariant variant) {
+    const int rackLevel = variant == MissileVariant::Kr1E
+        ? kr1ERackUpgradeLevel : kr1BBombBayUpgradeLevel;
+    const int tier = std::max(0, std::min(3, rackLevel));
+    return std::max(1.5, 3.5 - 0.5 * tier);
+}
 
 void ToggleActiveRadar(bool forceOff) {
     if (screenState != ScreenState::Playing || isPaused) return;
@@ -675,6 +685,60 @@ void ToggleActiveRadar(bool forceOff) {
     } else {
         AcquireRadarTarget(true);
     }
+}
+
+void LockRadarTargetAtCursor(int screenX, int screenY) {
+    if (screenState != ScreenState::Playing || isPaused || shipHealth <= 0) return;
+    if (!radarActive) {
+        radarActive = true;
+        radarSweepAngle = -PI / 3.0;
+    }
+
+    const std::vector<RadarCandidate> candidates = FindRadarCandidates();
+    if (candidates.empty()) {
+        radarLockedType = RadarTargetType::None;
+        radarLockedIndex = -1;
+        routeStatus = "RADAR ACTIVE // NO CONTACTS IN RANGE";
+        return;
+    }
+
+    int cursorCandidate = -1;
+    double nearestPixelsSquared = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        const RadarCandidate& candidate = candidates[i];
+        Point targetPoint = {-10000, -10000};
+        int targetRadius = 0;
+        if (candidate.type == RadarTargetType::EnemyShip) {
+            const EnemyShip& enemy = enemyShips[static_cast<std::size_t>(candidate.index)];
+            targetPoint = enemy.lastScreenPos;
+            targetRadius = enemy.lastScreenRadius;
+        } else if (candidate.type == RadarTargetType::Moon) {
+            targetPoint = moons[candidate.index].lastScreenPos;
+            targetRadius = moons[candidate.index].lastScreenRadius;
+        }
+        const double dx = static_cast<double>(screenX - targetPoint.x);
+        const double dy = static_cast<double>(screenY - targetPoint.y);
+        const double pixelDistanceSquared = dx * dx + dy * dy;
+        const double hitRadius = std::max(24.0,
+            std::min(88.0, static_cast<double>(targetRadius + 26)));
+        if (pixelDistanceSquared <= hitRadius * hitRadius &&
+            pixelDistanceSquared < nearestPixelsSquared) {
+            nearestPixelsSquared = pixelDistanceSquared;
+            cursorCandidate = static_cast<int>(i);
+        }
+    }
+
+    if (cursorCandidate >= 0) {
+        const RadarCandidate& candidate = candidates[static_cast<std::size_t>(cursorCandidate)];
+        radarLockedType = candidate.type;
+        radarLockedIndex = candidate.index;
+    } else {
+        // Clicking empty space cycles to the next valid radar contact.
+        AcquireRadarTarget(radarLockedType != RadarTargetType::None);
+    }
+    radarAcquireElapsed = 0.0;
+    routeStatus = "RADAR LOCK: " + RadarLockName() + "  " +
+        std::to_string(static_cast<int>(std::lround(RadarLockedRange()))) + " units";
 }
 
 void UpdateActiveRadar(double realDeltaSeconds) {
@@ -750,8 +814,6 @@ void LaunchGuidedMissile() {
         shipPosition.z + std::sin(shipHeading) * (SHIP_HALF_LENGTH + 3.5)
     };
     missile.heading = shipHeading;
-    missile.velocity = {std::cos(shipHeading) * missile.speed,
-                        std::sin(shipHeading) * missile.speed};
     missile.maxLife = missile.life;
     missile.trail.reserve(28);
 
@@ -763,7 +825,8 @@ void LaunchGuidedMissile() {
         missile.variant = MissileVariant::Kr1E;
         missile.targetIndex = radarLockedIndex;
         --kr1EAmmo;
-        if (kr1EReloadTimer <= 0.0) kr1EReloadTimer = 8.0;
+        if (kr1EReloadTimer <= 0.0)
+            kr1EReloadTimer = MissileReloadDuration(MissileVariant::Kr1E);
         routeStatus = "KR-1E launched: radar-guided anti-ship intercept";
     } else if (radarLockedType == RadarTargetType::Moon) {
         if (kr1BAmmo <= 0) {
@@ -773,11 +836,16 @@ void LaunchGuidedMissile() {
         missile.variant = MissileVariant::Kr1B;
         missile.targetIndex = radarLockedIndex;
         --kr1BAmmo;
-        if (kr1BReloadTimer <= 0.0) kr1BReloadTimer = 8.0;
+        if (kr1BReloadTimer <= 0.0)
+            kr1BReloadTimer = MissileReloadDuration(MissileVariant::Kr1B);
         routeStatus = std::string("KR-1B launched: orbital seismic strike on ") +
                       moons[radarLockedIndex].name;
     } else return;
 
+    const double speedMultiplier = missile.variant == MissileVariant::Kr1E ? 2.5 : 1.3;
+    missile.speed = std::max(1.0, shipCruiseSpeed) * speedMultiplier;
+    missile.velocity = {std::cos(shipHeading) * missile.speed,
+                        std::sin(shipHeading) * missile.speed};
     guidedMissiles.push_back(missile);
     missileLaunchCooldown = 0.55;
     radarMissilePreviewPath.clear();
@@ -791,6 +859,10 @@ void UpdateGuidedMissiles(double realDeltaSeconds) {
 
     for (GuidedMissile& missile : guidedMissiles) {
         if (!missile.active) continue;
+        if (!missile.enemyOwned) {
+            const double speedMultiplier = missile.variant == MissileVariant::Kr1E ? 2.5 : 1.3;
+            missile.speed = std::max(1.0, shipCruiseSpeed) * speedMultiplier;
+        }
         missile.life -= realDeltaSeconds;
         missile.replanElapsed += realDeltaSeconds;
         if (missile.life <= 0.0) {

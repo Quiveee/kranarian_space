@@ -49,12 +49,16 @@ SDL2_image has been removed; no extra image, OBJ or audio development package is
 - Active forward radar can lock/cycle enemy ships and moons. Guided `Kr-1E` and `Kr-1B`
   missiles use obstacle-aware guidance, show their tracking telemetry and reload over time.
 - Balanced `1.0` flight uses a 320-unit/s cruise speed and a 2.2-rad/s base turn rate; Advanced Settings
-  multiplier values default to `1.0` and accept `0.01`–`100.0`.
+  multiplier values default to `1.0` and accept `0.01`–`100.0`. Enemy-lock alignment only rotates
+  the ship while fully stopped; it never overrides active navigation or manual steering. Kr-1E flies
+  at 2.5x cruise speed and Kr-1B at 1.3x cruise speed, tracking current engine/settings upgrades.
 - Advanced Settings numeric boxes accept decimal input; click a value, type, press Enter to save,
   or Esc to cancel.
 - The left-HUD sector radar draws live contacts, a target lock, and an obstacle-avoiding missile
-  trajectory preview. Kr-1E and Kr-1B bays each start with one round and can grow to four through
-  separate three-tier shop upgrades. Both reload one round every eight seconds.
+  trajectory preview. Middle-click locks the contact nearest the cursor, or cycles valid contacts
+  when clicking empty space; `R` remains available. Kr-1E and Kr-1B bays each start with one round
+  and can grow to four through separate three-tier shop upgrades. Reload starts at 3.5 seconds per
+  missile and speeds up with each rack/bomb-bay tier.
 - Missile bay tiers, ammo and reload timers persist in save format v5; v4 shared-bay saves migrate
   into both independent rack levels.
 
@@ -219,6 +223,7 @@ build, so the included default music and effects are available without manual co
 | `U` | Coin Upgrade Shop |
 | `H` | Flight manual |
 | `O` | Toggle planetary/lunar orbital motion |
+| Middle-click | Activate radar and lock the nearest cursor contact, or cycle contacts in range |
 | `R` | Toggle active radar; press again to cycle targets |
 | `Shift+R` | Switch radar off |
 | `Radar scope` | Green contacts and the selected missile's curved safe-route preview appear on the left HUD |

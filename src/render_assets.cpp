@@ -395,11 +395,19 @@ void DrawTexturedSphere(SDL_Renderer* renderer, SDL_Texture* texture,
                         const WorldPoint3& center, double radius,
                         double rotationAngle, double lightX, double lightY,
                         double lightZ, bool isSun, int width, int height,
-                        const ObjModel* model) {
+                        const ObjModel* model, Uint8 alpha) {
     if (radius <= 0.0) return;
+
+    SDL_BlendMode previousBlend = SDL_BLENDMODE_NONE;
+    const bool restoreBlend = alpha < 255 && texture != nullptr &&
+        SDL_GetTextureBlendMode(texture, &previousBlend) == 0 &&
+        previousBlend != SDL_BLENDMODE_BLEND;
+    if (restoreBlend) SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_BLEND);
+
     if (model != nullptr && model->loaded) {
         DrawObjModel(renderer, *model, texture, center, radius, rotationAngle,
-                     0.0, false, lightX, lightY, lightZ, isSun, width, height);
+                     0.0, false, lightX, lightY, lightZ, isSun, width, height, alpha);
+        if (restoreBlend) SDL_SetTextureBlendMode(texture, previousBlend);
         return;
     }
     if (texture == nullptr) return;
@@ -414,14 +422,18 @@ void DrawTexturedSphere(SDL_Renderer* renderer, SDL_Texture* texture,
         for (int slice = 0; slice < slices; ++slice) {
             const double lonLeft = -PI + 2.0 * PI * slice / slices;
             const double lonRight = -PI + 2.0 * PI * (slice + 1) / slices;
-            const SphereVertexData a = MakeSphereVertex(latTop, lonLeft,
+            SphereVertexData a = MakeSphereVertex(latTop, lonLeft,
                 rotationAngle, center, radius, lightX, lightY, lightZ, isSun, width, height);
-            const SphereVertexData b = MakeSphereVertex(latTop, lonRight,
+            SphereVertexData b = MakeSphereVertex(latTop, lonRight,
                 rotationAngle, center, radius, lightX, lightY, lightZ, isSun, width, height);
-            const SphereVertexData c = MakeSphereVertex(latBottom, lonRight,
+            SphereVertexData c = MakeSphereVertex(latBottom, lonRight,
                 rotationAngle, center, radius, lightX, lightY, lightZ, isSun, width, height);
-            const SphereVertexData d = MakeSphereVertex(latBottom, lonLeft,
+            SphereVertexData d = MakeSphereVertex(latBottom, lonLeft,
                 rotationAngle, center, radius, lightX, lightY, lightZ, isSun, width, height);
+            a.vertex.color.a = alpha;
+            b.vertex.color.a = alpha;
+            c.vertex.color.a = alpha;
+            d.vertex.color.a = alpha;
 
             const auto triangleVisible = [width, height](const SphereVertexData& v0,
                                                           const SphereVertexData& v1,
@@ -463,6 +475,7 @@ void DrawTexturedSphere(SDL_Renderer* renderer, SDL_Texture* texture,
         SDL_RenderGeometry(renderer, texture, vertices.data(),
                            static_cast<int>(vertices.size()), nullptr, 0);
     }
+    if (restoreBlend) SDL_SetTextureBlendMode(texture, previousBlend);
 }
 
 SDL_Texture* CreateRadialGlow(SDL_Renderer* renderer, SDL_Color color, Uint8 strength) {

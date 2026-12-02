@@ -80,7 +80,8 @@ bool TriangleOnScreen(const SDL_Vertex& a, const SDL_Vertex& b,
 void DrawObjModel(SDL_Renderer* renderer, const ObjModel& model, SDL_Texture* texture,
                   const WorldPoint3& center, double uniformScale, double rotationY,
                   double heading, bool shipCoordinateSpace, double lightX,
-                  double lightY, double lightZ, bool emissive, int width, int height) {
+                  double lightY, double lightZ, bool emissive, int width, int height,
+                  Uint8 alpha) {
     if (!model.loaded || model.triangleVertices.size() < 3 || uniformScale <= 0.0) return;
 
     const WorldPoint3 viewDirection = Normalize3({
@@ -157,7 +158,7 @@ void DrawObjModel(SDL_Renderer* renderer, const ObjModel& model, SDL_Texture* te
                                                       145.0 * fogAmount);
             triangle[vertex].position.x = static_cast<float>(projected.x);
             triangle[vertex].position.y = static_cast<float>(projected.y);
-            triangle[vertex].color = {fogRed, fogGreen, fogBlue, 255};
+            triangle[vertex].color = {fogRed, fogGreen, fogBlue, alpha};
             // Geometry rotates in world space; UVs remain fixed to the surface.
             triangle[vertex].tex_coord.x = src[vertex]->u;
             triangle[vertex].tex_coord.y = src[vertex]->v;

@@ -11,7 +11,8 @@ double Clamp01(double value);
 void DrawTexturedSphere(SDL_Renderer* renderer, SDL_Texture* texture,
                         const WorldPoint3& center, double radius, double rotationAngle,
                         double lightX, double lightY, double lightZ,
-                        bool isSun, int width, int height, const ObjModel* model = nullptr);
+                        bool isSun, int width, int height, const ObjModel* model = nullptr,
+                        Uint8 alpha = 255);
 void InitializeRenderAssets(SDL_Renderer* renderer, RenderAssets& assets);
 void DestroyRenderAssets(RenderAssets& assets);
 void DrawTextureCentered(SDL_Renderer* renderer, SDL_Texture* texture,
@@ -29,7 +30,9 @@ WorldPoint3 ShipLocalToWorld3D(double localX, double verticalY, double localLong
 void DrawObjModel(SDL_Renderer* renderer, const ObjModel& model, SDL_Texture* texture,
                   const WorldPoint3& center, double uniformScale, double rotationY,
                   double heading, bool shipCoordinateSpace, double lightX,
-                  double lightY, double lightZ, bool emissive, int width, int height);
+                  double lightY, double lightZ, bool emissive, int width, int height,
+                  Uint8 alpha = 255);
+Uint8 MoonRenderAlpha(int moonIndex);
 void DrawSpaceship(SDL_Renderer* renderer, SDL_Texture* glowTexture,
                    const ObjModel& model, SDL_Texture* shipTexture,
                    int width, int height, double heading, double elapsedSeconds);

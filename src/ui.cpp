@@ -30,6 +30,7 @@ namespace {
     SDL_Rect galaxyHudButtonRect = {-10000, -10000, 0, 0};
     SDL_Rect upgradeHudButtonRect = {-10000, -10000, 0, 0};
     bool upgradeShopOpen = false;
+    bool advancedSettingsConfirmationOpen = false;
     std::string upgradeShopStatus;
     int upgradeShopCategory = 0;
     double upgradeShopScrollPosition = 0.0;
@@ -121,10 +122,6 @@ void UpdatePlanetScreenPositions(int width, int height) {
         planets[i].lastDepth = depth;
     }
     for (int i = 0; i < activeMoonCount; ++i) {
-        const int parent = moons[i].parentPlanet;
-        const bool visible = (focusedPlanet == parent && currentZoom >= 1.7) ||
-            (orbitingDestination && routePlanetIndex == parent);
-        if (!visible) continue;
         const WorldPoint body = MoonWorldPosition(i);
         double depth = 0.0;
         const Point point = Project3D(body.x, 0.0, body.z, cameraYaw, cameraPitch,
@@ -174,10 +171,6 @@ void HandleClick(int clickX, int clickY, int renderWidth, int renderHeight) {
     }
 
     for (int i = 0; i < activeMoonCount; ++i) {
-        const int parent = moons[i].parentPlanet;
-        const bool visible = (focusedPlanet == parent && currentZoom >= 1.7) ||
-            (orbitingDestination && routePlanetIndex == parent);
-        if (!visible) continue;
         const int dx = clickX - moons[i].lastScreenPos.x;
         const int dy = clickY - moons[i].lastScreenPos.y;
         const int hitRadius = std::max(moons[i].lastScreenRadius + 7, 9);
@@ -303,10 +296,6 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
     }
 
     for (int i = 0; i < activeMoonCount; ++i) {
-        const int parent = moons[i].parentPlanet;
-        const bool visible = (focusedPlanet == parent && currentZoom >= 1.7) ||
-            (orbitingDestination && routePlanetIndex == parent);
-        if (!visible) continue;
         const WorldPoint moon = MoonWorldPosition(i);
         const ProjectedPoint projection = ProjectWorldPrecise(
             moon.x, moon.z, cameraYaw, cameraPitch, centerX, centerY, currentZoom);
@@ -493,7 +482,8 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
                 DrawTexturedSphere(renderer, assets.moonTextures[moonTextureSlot[moonIndex]],   // was [moonIndex]
                     {moon.x, 0.0, moon.z}, moons[moonIndex].baseSize,
                     moons[moonIndex].rotationAngle, -moon.x, 0.0, -moon.z,
-                    false, width, height, &assets.sphereModel);
+                    false, width, height, &assets.sphereModel,
+                    MoonRenderAlpha(moonIndex));
                 DrawBodyName(renderer, font, moonNameCaches[moonIndex], moons[moonIndex].name,
                     item.screenPos.x + item.radius + 5, item.screenPos.y - 7);
             }
@@ -738,7 +728,7 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         "Right-drag: Manual steer | B: Boost | C: Recenter | J: Journal | G: Galaxy | U: Upgrades",
         {135, 190, 220, 255}, 15, std::max(15, height - 46));
     DrawTextCached(renderer, font, combatHintCache,
-        "R: Radar Lock | Space: Launch Kr-1E / Kr-1B | X: Repair | T: 5x Orbits",
+        "Middle-Click / R: Radar Lock | Space: Launch Kr-1E / Kr-1B | X: Repair | T: 5x Orbits",
         {159, 219, 191, 255}, 15, std::max(15, height - 24));
 
     int missilesInFlight = 0;
@@ -771,20 +761,43 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         {255, 204, 145, 255}, 15, 157);
 
     const auto drawReloadBar = [&](int x, int y, int barWidth,
-                                   int ammo, int capacity, double timer) {
+                                   int ammo, int capacity, double timer,
+                                   double reloadDuration) {
         SDL_Rect background = {x, y, barWidth, 5};
         SDL_SetRenderDrawColor(renderer, 20, 43, 38, 235);
         SDL_RenderFillRect(renderer, &background);
         const double progress = ammo >= capacity
-            ? 1.0 : Clamp01(1.0 - timer / 8.0);
+            ? 1.0 : Clamp01(1.0 - timer / std::max(0.001, reloadDuration));
         SDL_Rect fill = {x, y, static_cast<int>(barWidth * progress), 5};
         SDL_SetRenderDrawColor(renderer, 81, 227, 143, 245);
         SDL_RenderFillRect(renderer, &fill);
         SDL_SetRenderDrawColor(renderer, 94, 160, 119, 210);
         SDL_RenderDrawRect(renderer, &background);
     };
-    drawReloadBar(15, 181, 108, kr1EAmmo, kr1EMaxAmmo, kr1EReloadTimer);
-    drawReloadBar(139, 181, 108, kr1BAmmo, kr1BMaxAmmo, kr1BReloadTimer);
+    drawReloadBar(15, 181, 108, kr1EAmmo, kr1EMaxAmmo, kr1EReloadTimer,
+                  MissileReloadDuration(MissileVariant::Kr1E));
+    drawReloadBar(139, 181, 108, kr1BAmmo, kr1BMaxAmmo, kr1BReloadTimer,
+                  MissileReloadDuration(MissileVariant::Kr1B));
+
+    if (radarActive) {
+        if (radarLockedType != RadarTargetType::None) {
+            const double closure = RadarLockedClosureRate();
+            const std::string closureText = std::string("CLOSURE ") +
+                (closure >= 0.0 ? "+" : "") +
+                std::to_string(static_cast<int>(std::lround(closure))) + " u/s";
+            DrawTextCached(renderer, font, radarHudCache,
+                "RADAR LOCK // " + RadarLockName() + "  RANGE " +
+                std::to_string(static_cast<int>(std::lround(RadarLockedRange()))) +
+                " u  " + closureText,
+                {108, 238, 163, 255}, 15, 198);
+        } else {
+            DrawTextCached(renderer, font, radarHudCache,
+                "RADAR ACTIVE // SCANNING CONTACTS",
+                {108, 238, 163, 255}, 15, 198);
+        }
+    } else {
+        radarHudCache.value.clear();
+    }
 
     const std::string boostText = shipBoostTime > 0.0
         ? std::string("BOOST ") + std::to_string(static_cast<int>(std::ceil(shipBoostTime))) + "s"
@@ -993,6 +1006,13 @@ void DrawMenuButton(SDL_Renderer* renderer, TTF_Font* font, int cx, int cy,
         hovered ? 119 : (primary ? 82 : 43),
         hovered ? 166 : (primary ? 119 : 65), enabled ? 242 : 110);
     SDL_RenderFillRect(renderer, &rect);
+    if (hovered) {
+        SDL_SetRenderDrawColor(renderer, 123, 216, 255, 190);
+        SDL_RenderDrawLine(renderer, rect.x + 13, rect.y + 2,
+                           rect.x + rect.w - 13, rect.y + 2);
+        SDL_RenderDrawLine(renderer, rect.x + 3, rect.y + 9,
+                           rect.x + 3, rect.y + rect.h - 9);
+    }
     SDL_SetRenderDrawColor(renderer,
         hovered ? 150 : (primary ? 95 : 75),
         hovered ? 224 : (primary ? 198 : 143),
@@ -2266,18 +2286,42 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
     SDL_SetRenderDrawColor(renderer,2,5,15,205);
     SDL_Rect shade={0,0,width,height}; SDL_RenderFillRect(renderer,&shade);
     const int cx=width/2,cy=height/2;
+    const int panelWidth = screenState == ScreenState::MainMenu ? 660 : 470;
     const int panelHeight=screenState==ScreenState::MainMenu?650:
         (screenState==ScreenState::Paused?620:
          (screenState==ScreenState::Mods?700:
           (screenState==ScreenState::AdvancedSettings?700:520)));
-    SDL_Rect panel={cx-235,cy-panelHeight/2,470,panelHeight};
-    SDL_SetRenderDrawColor(renderer,5,15,34,248); SDL_RenderFillRect(renderer,&panel);
+    SDL_Rect panel={cx-panelWidth/2,cy-panelHeight/2,panelWidth,panelHeight};
+    SDL_SetRenderDrawColor(renderer,5,15,34,
+        screenState == ScreenState::MainMenu ? 226 : 248);
+    SDL_RenderFillRect(renderer,&panel);
     SDL_SetRenderDrawColor(renderer,71,159,225,245); SDL_RenderDrawRect(renderer,&panel);
     SDL_Rect accent={panel.x+1,panel.y+1,panel.w-2,4};
     SDL_SetRenderDrawColor(renderer,70,198,255,255); SDL_RenderFillRect(renderer,&accent);
+    if (screenState == ScreenState::MainMenu) {
+        SDL_Rect commandFrame = {cx - 292, panel.y + 14, 584, 118};
+        SDL_SetRenderDrawColor(renderer, 10, 36, 62, 145);
+        SDL_RenderFillRect(renderer, &commandFrame);
+        SDL_SetRenderDrawColor(renderer, 86, 185, 246, 190);
+        SDL_RenderDrawRect(renderer, &commandFrame);
+        SDL_SetRenderDrawColor(renderer, 83, 215, 255, 210);
+        SDL_RenderDrawLine(renderer, commandFrame.x + 12, commandFrame.y + 3,
+                           commandFrame.x + 95, commandFrame.y + 3);
+        SDL_RenderDrawLine(renderer, commandFrame.x + commandFrame.w - 95,
+                           commandFrame.y + 3, commandFrame.x + commandFrame.w - 12,
+                           commandFrame.y + 3);
+    }
     SDL_SetRenderDrawBlendMode(renderer,SDL_BLENDMODE_NONE);
     DrawMenuText(renderer,font,"SOLAR SYSTEM",cx,panel.y+25,{145,220,255,255});
     DrawMenuText(renderer,font,"EXPLORATION // FLIGHT OPERATIONS",cx,panel.y+54,{135,157,185,255});
+    if (screenState == ScreenState::MainMenu) {
+        const std::string previewStats = "SYSTEM PREVIEW  //  " +
+            std::to_string(currentSystem.starCount) + " STAR(S)   |   " +
+            std::to_string(activePlanetCount) + " PLANETS   |   " +
+            std::to_string(activeMoonCount) + " MOONS";
+        DrawMenuText(renderer, font, previewStats, cx, panel.y + 91,
+                     {116, 211, 255, 255});
+    }
     if(screenState==ScreenState::MainMenu) {
         std::uint64_t previewSeed=0; std::string label="SEED";
         if(ParseSystemId(seedText,previewSeed)) {
@@ -2294,8 +2338,9 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
         DrawMenuButton(renderer,font,cx,cy,135,"MODS");
         DrawMenuButton(renderer,font,cx,cy,195,"QUIT");
         DrawMenuButton(renderer,font,cx,cy,255,"GALAXY SECTOR MAP");
-        DrawMenuText(renderer,font,"Explore eight planets, nine moons and intercept intruders.",
-                     cx,panel.y+panel.h-24,{151,181,210,255});
+        DrawMenuText(renderer,font,
+            "Middle-Click / R: Radar Lock | Space: Fire Missile | U: Shop | G: Galaxy",
+            cx,panel.y+panel.h-29,{151,203,229,255});
     } else if(screenState==ScreenState::Paused) {
         DrawMenuButton(renderer,font,cx,cy,-125,"RESUME FLIGHT",true);
         DrawMenuButton(renderer,font,cx,cy,-65,"RESTART GAME");
@@ -2401,8 +2446,32 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
         DrawMenuButton(renderer,font,cx,cy,275,"BACK");
     }
     if (screenState == ScreenState::MainMenu || screenState == ScreenState::Paused)
-        DrawMenuText(renderer, font, "v10.2 Hotfix 1", 118, height - 28,
+        DrawMenuText(renderer, font, "v10.2 Hotfix 2", 118, height - 28,
                      {139, 188, 225, 255});
+
+    if (advancedSettingsConfirmationOpen) {
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(renderer, 1, 6, 16, 192);
+        SDL_Rect shade = {0, 0, width, height};
+        SDL_RenderFillRect(renderer, &shade);
+        SDL_Rect modal = {cx - 320, cy - 105, 640, 210};
+        SDL_SetRenderDrawColor(renderer, 7, 22, 42, 250);
+        SDL_RenderFillRect(renderer, &modal);
+        SDL_SetRenderDrawColor(renderer, 91, 190, 248, 255);
+        SDL_RenderDrawRect(renderer, &modal);
+        SDL_SetRenderDrawColor(renderer, 67, 212, 255, 255);
+        SDL_Rect modalAccent = {modal.x + 1, modal.y + 1, modal.w - 2, 3};
+        SDL_RenderFillRect(renderer, &modalAccent);
+        DrawMenuText(renderer, font,
+            "Are you sure you wanna change values in the advanced settings?",
+            cx, cy - 48, {225, 239, 252, 255});
+        DrawMenuText(renderer, font,
+            "Gameplay will be affected.",
+            cx, cy - 20, {153, 197, 226, 255});
+        DrawSmallButton(renderer, font, {cx - 155, cy + 43, 130, 38}, "Continue");
+        DrawSmallButton(renderer, font, {cx + 25, cy + 43, 130, 38}, "Cancel");
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+    }
 }
 
 
@@ -2456,6 +2525,19 @@ bool HandleMenuClick(int x,int y,int width,int height) {
         const SDL_Rect r=MenuButtonRect(cx,cy,offset);
         return x>=r.x&&x<=r.x+r.w&&y>=r.y&&y<=r.y+r.h;
     };
+    if (advancedSettingsConfirmationOpen) {
+        const SDL_Rect continueRect = {cx - 155, cy + 43, 130, 38};
+        const SDL_Rect cancelRect = {cx + 25, cy + 43, 130, 38};
+        if (InRect(continueRect, x, y)) {
+            advancedSettingsConfirmationOpen = false;
+            advancedSettingsPage = 0;
+            activeAdvancedSlider = -1;
+            screenState = ScreenState::AdvancedSettings;
+        } else if (InRect(cancelRect, x, y)) {
+            advancedSettingsConfirmationOpen = false;
+        }
+        return true;
+    }
     if(screenState==ScreenState::MainMenu) {
         if(InRect(SeedFieldRect(cx,cy-134),x,y)){ SetSeedFieldFocus(true); seedStatus.clear(); return true; }
         SetSeedFieldFocus(false);
@@ -2489,9 +2571,7 @@ bool HandleMenuClick(int x,int y,int width,int height) {
             return true;
         }
         if(hit(145)){
-            advancedSettingsPage=0;
-            activeAdvancedSlider=-1;
-            screenState=ScreenState::AdvancedSettings;
+            advancedSettingsConfirmationOpen = true;
             return true;
         }
         if(hit(205)){ SaveAdvancedSettings(); screenState=settingsReturnScreen; return true; }
@@ -2620,6 +2700,10 @@ void EndMenuMouseInteraction() {
 }
 
 void CloseMenuScreen() {
+    if (advancedSettingsConfirmationOpen) {
+        advancedSettingsConfirmationOpen = false;
+        return;
+    }
     CommitAdvancedNumericEdit();
     if (screenState == ScreenState::AdvancedSettings) screenState = ScreenState::Settings;
     else if(screenState==ScreenState::Mods) screenState=modsReturnScreen;

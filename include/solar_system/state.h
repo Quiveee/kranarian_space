@@ -27,6 +27,7 @@ extern bool isGuidingShip;
 extern WorldPoint shipPosition;
 extern WorldPoint shipTarget;
 extern WorldPoint shipVelocity;
+extern double shipCruiseSpeed;
 extern const WorldPoint initialShipPosition;
 extern double shipHeading;
 extern double shipTurnRate;
