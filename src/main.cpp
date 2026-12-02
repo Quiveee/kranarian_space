@@ -532,7 +532,7 @@ int main(int, char**) {
                     else
                         routeStatus = shipHealth > 0
                             ? "Meteor strike! Hull integrity reduced"
-                            : "Meteor strike destroyed the ship - press R";
+                            : "Meteor strike destroyed the ship - press X";
                     SpawnCollisionBurst(shipPosition.x, shipPosition.z);
                     PlaySound(SoundEffect::Impact);
                     meteorImpactCooldown = 2.0;
