@@ -606,6 +606,166 @@ void DrawActiveRadarWorld(SDL_Renderer* renderer, int width, int height) {
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 }
 
+
+
+void DrawRadarSectorScope(SDL_Renderer* renderer, int width, int height) {
+    if (!radarActive || width < 180 || height < 180) return;
+    const int radius = std::max(64, std::min(105, height / 5));
+    const int centerX = radius + 26;
+    const int apexY = std::min(height - 112,
+        std::max(radius + 42, static_cast<int>(height * 0.64)));
+    const double maxRange = std::max(1100.0, enemyAutoLockRange * 5.5);
+    const int segments = 64;
+    const double halfAngle = PI / 3.0;
+
+    const auto scopePoint = [=](double angle, double distance) {
+        const double normalized = std::max(0.0, std::min(1.0, distance / maxRange));
+        return Point{
+            centerX + static_cast<int>(std::lround(std::sin(angle) * radius * normalized)),
+            apexY - static_cast<int>(std::lround(std::cos(angle) * radius * normalized))
+        };
+    };
+    const auto worldToScope = [&](const WorldPoint& world, Point& out,
+                                  double& distance, double& relativeAngle) {
+        const double dx = world.x - shipPosition.x;
+        const double dz = world.z - shipPosition.z;
+        distance = std::sqrt(dx * dx + dz * dz);
+        const double bearing = std::atan2(dz, dx);
+        relativeAngle = std::atan2(std::sin(bearing - shipHeading),
+                                   std::cos(bearing - shipHeading));
+        if (distance > maxRange || std::abs(relativeAngle) > halfAngle) return false;
+        out = scopePoint(relativeAngle, distance);
+        return true;
+    };
+
+    SDL_Rect backplate = {centerX - radius - 16, apexY - radius - 17,
+                          radius * 2 + 32, radius + 43};
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    SDL_SetRenderDrawColor(renderer, 3, 17, 19, 202);
+    SDL_RenderFillRect(renderer, &backplate);
+    SDL_SetRenderDrawColor(renderer, 46, 126, 89, 145);
+    SDL_RenderDrawRect(renderer, &backplate);
+
+    // A softly filled 120-degree sector, with the ship at the lower apex.
+    std::vector<SDL_Vertex> fan;
+    fan.reserve(static_cast<std::size_t>(segments * 3));
+    const SDL_Color apexColor = {48, 220, 128, 28};
+    const SDL_Color arcColor = {34, 206, 118, 8};
+    const Point apex = {centerX, apexY};
+    for (int i = 0; i < segments; ++i) {
+        const double a0 = -halfAngle + (2.0 * halfAngle * i) / segments;
+        const double a1 = -halfAngle + (2.0 * halfAngle * (i + 1)) / segments;
+        const Point p0 = scopePoint(a0, maxRange);
+        const Point p1 = scopePoint(a1, maxRange);
+        SDL_Vertex v0{}, v1{}, v2{};
+        v0.position = {static_cast<float>(apex.x), static_cast<float>(apex.y)};
+        v1.position = {static_cast<float>(p0.x), static_cast<float>(p0.y)};
+        v2.position = {static_cast<float>(p1.x), static_cast<float>(p1.y)};
+        v0.color = apexColor;
+        v1.color = arcColor;
+        v2.color = arcColor;
+        v0.tex_coord = v1.tex_coord = v2.tex_coord = {0.0f, 0.0f};
+        fan.push_back(v0); fan.push_back(v1); fan.push_back(v2);
+    }
+    SDL_RenderGeometry(renderer, nullptr, fan.data(),
+                       static_cast<int>(fan.size()), nullptr, 0);
+
+    // Faint range arcs and strong outer sector boundary.
+    for (int ring = 1; ring <= 3; ++ring) {
+        const double scale = ring / 3.0;
+        const Uint8 alpha = ring == 3 ? 150 : 62;
+        SDL_SetRenderDrawColor(renderer, 67, 219, 139, alpha);
+        Point previous = scopePoint(-halfAngle, maxRange * scale);
+        for (int i = 1; i <= segments; ++i) {
+            const double angle = -halfAngle +
+                (2.0 * halfAngle * i) / segments;
+            const Point next = scopePoint(angle, maxRange * scale);
+            SDL_RenderDrawLine(renderer, previous.x, previous.y, next.x, next.y);
+            previous = next;
+        }
+    }
+    SDL_SetRenderDrawColor(renderer, 84, 242, 153, 160);
+    const Point leftEdge = scopePoint(-halfAngle, maxRange);
+    const Point rightEdge = scopePoint(halfAngle, maxRange);
+    SDL_RenderDrawLine(renderer, apex.x, apex.y, leftEdge.x, leftEdge.y);
+    SDL_RenderDrawLine(renderer, apex.x, apex.y, rightEdge.x, rightEdge.y);
+    SDL_SetRenderDrawColor(renderer, 126, 255, 177, 150);
+    SDL_RenderDrawLine(renderer, centerX - 5, apexY, centerX + 5, apexY);
+
+    // The predicted missile trajectory is deliberately drawn beneath contact
+    // blips and lock brackets so the endpoint remains readable.
+    if (radarMissilePreviewPath.size() > 1) {
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD);
+        for (std::size_t i = 1; i < radarMissilePreviewPath.size(); ++i) {
+            Point a{}, b{};
+            double da = 0.0, aa = 0.0, db = 0.0, ab = 0.0;
+            const bool visibleA = worldToScope(radarMissilePreviewPath[i - 1],
+                                                a, da, aa);
+            const bool visibleB = worldToScope(radarMissilePreviewPath[i],
+                                                b, db, ab);
+            if (!visibleA || !visibleB) continue;
+            SDL_SetRenderDrawColor(renderer, 86, 255, 157, 210);
+            SDL_RenderDrawLine(renderer, a.x, a.y, b.x, b.y);
+            SDL_SetRenderDrawColor(renderer, 162, 255, 195, 90);
+            SDL_RenderDrawLine(renderer, a.x + 1, a.y, b.x + 1, b.y);
+        }
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+    }
+
+    // Detected contacts inside the forward scan sector.
+    const auto drawContact = [&](const WorldPoint& position, bool locked) {
+        Point p{};
+        double distance = 0.0, angle = 0.0;
+        if (!worldToScope(position, p, distance, angle)) return;
+        if (!locked) {
+            DrawFilledCircle(renderer, p.x, p.y, 3, {105, 245, 157, 230});
+            DrawFilledCircle(renderer, p.x, p.y, 6, {70, 235, 130, 58});
+            return;
+        }
+        const int size = 8;
+        const Point diamond[4] = {
+            {p.x, p.y - size}, {p.x + size, p.y},
+            {p.x, p.y + size}, {p.x - size, p.y}
+        };
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD);
+        SDL_SetRenderDrawColor(renderer, 113, 255, 165, 90);
+        for (int i = 0; i < 4; ++i)
+            SDL_RenderDrawLine(renderer, diamond[i].x, diamond[i].y,
+                diamond[(i + 1) % 4].x, diamond[(i + 1) % 4].y);
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        const int outer = 11;
+        SDL_SetRenderDrawColor(renderer, 116, 255, 165, 230);
+        SDL_Rect box = {p.x - outer, p.y - outer, outer * 2, outer * 2};
+        SDL_RenderDrawRect(renderer, &box);
+        SDL_SetRenderDrawColor(renderer, 179, 255, 203, 255);
+        for (int i = 0; i < 4; ++i)
+            SDL_RenderDrawLine(renderer, diamond[i].x, diamond[i].y,
+                diamond[(i + 1) % 4].x, diamond[(i + 1) % 4].y);
+    };
+
+    for (const EnemyShip& enemy : enemyShips)
+        if (enemy.active)
+            drawContact(enemy.position,
+                radarLockedType == RadarTargetType::EnemyShip &&
+                radarLockedIndex >= 0 &&
+                &enemy == &enemyShips[static_cast<std::size_t>(radarLockedIndex)]);
+    for (int i = 0; i < activeMoonCount; ++i)
+        drawContact(MoonWorldPosition(i),
+            radarLockedType == RadarTargetType::Moon && radarLockedIndex == i);
+
+    // Sweep beam glows softly while keeping the scope free of textual clutter.
+    const double sweepAngle = std::max(-halfAngle,
+        std::min(halfAngle, radarSweepAngle));
+    const Point sweepEnd = scopePoint(sweepAngle, maxRange);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD);
+    SDL_SetRenderDrawColor(renderer, 73, 255, 148, 48);
+    SDL_RenderDrawLine(renderer, centerX - 1, apexY, sweepEnd.x - 1, sweepEnd.y);
+    SDL_RenderDrawLine(renderer, centerX + 1, apexY, sweepEnd.x + 1, sweepEnd.y);
+    SDL_SetRenderDrawColor(renderer, 143, 255, 186, 210);
+    SDL_RenderDrawLine(renderer, centerX, apexY, sweepEnd.x, sweepEnd.y);
+    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+}
+
 void DrawWorldArrivalEffects(SDL_Renderer* renderer,
                              const std::vector<ArrivalEffect>& effects,
                              int width, int height) {
