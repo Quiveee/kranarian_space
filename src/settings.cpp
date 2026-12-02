@@ -145,6 +145,7 @@ bool LoadAdvancedSettings() {
     advancedSettings.customCursorConfined = customCursor != 0;
     ClampAdvancedSettings();
     ApplyStandardSettings();
+    if (version == 1) SaveAdvancedSettings();
     return true;
 }
 
