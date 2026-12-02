@@ -43,6 +43,10 @@ void DrawLaserProjectiles(SDL_Renderer* renderer,
                           const std::vector<Projectile>& playerProjectiles,
                           const std::vector<Projectile>& enemyProjectiles,
                           int width, int height);
+void DrawGuidedMissiles(SDL_Renderer* renderer,
+                        const std::vector<GuidedMissile>& missiles,
+                        int width, int height);
+void DrawActiveRadarWorld(SDL_Renderer* renderer, int width, int height);
 void DrawWorldArrivalEffects(SDL_Renderer* renderer,
                              const std::vector<ArrivalEffect>& effects, int width, int height);
 void DrawWorldParticles(SDL_Renderer* renderer, const std::vector<Particle>& particles,
