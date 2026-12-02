@@ -19,26 +19,16 @@ const double SAFETY_MARGIN = 9.0;
 int GridIndex(int x, int z) { return z * GRID_SIZE + x; }
 double GridWorld(int index) { return GRID_MIN + index * GRID_STEP; }
 
-// Returns the nearest clearance to any obstacle. A negative value means the
-// cell overlaps a safety zone. The destination itself is approached from an
-// outside staging ring, so every planet and moon remains an obstacle.
-double ObstacleClearance(double x, double z) {
-    double clearance = std::sqrt(x * x + z * z) - (currentSystem.centralClearance + SHIP_CLEARANCE + SAFETY_MARGIN);
-    for (int i = 0; i < activePlanetCount; ++i) {
-        const WorldPoint p = PlanetWorldPosition(i);
-        const double dx = x - p.x;
-        const double dz = z - p.z;
-        const double bodyClearance = std::sqrt(dx * dx + dz * dz) -
-            (planets[i].baseSize + SHIP_CLEARANCE + SAFETY_MARGIN);
-        clearance = std::min(clearance, bodyClearance);
-    }
-    for (int i = 0; i < activeMoonCount; ++i) {
-        const WorldPoint m = MoonWorldPosition(i);
-        const double dx = x - m.x;
-        const double dz = z - m.z;
-        const double bodyClearance = std::sqrt(dx * dx + dz * dz) -
-            (moons[i].baseSize + SHIP_CLEARANCE + SAFETY_MARGIN);
-        clearance = std::min(clearance, bodyClearance);
+// Returns the nearest clearance to any obstacle using only immutable input.
+double ObstacleClearance(double x, double z, double centralClearance,
+                         const std::vector<RouteObstacle>& obstacles) {
+    double clearance = std::sqrt(x * x + z * z) -
+                       (centralClearance + SHIP_CLEARANCE + SAFETY_MARGIN);
+    for (const RouteObstacle& obstacle : obstacles) {
+        const double dx = x - obstacle.position.x;
+        const double dz = z - obstacle.position.z;
+        clearance = std::min(clearance,
+            std::sqrt(dx * dx + dz * dz) - obstacle.inflatedRadius);
     }
     return clearance;
 }
@@ -46,7 +36,9 @@ double ObstacleClearance(double x, double z) {
 }
 
 bool FindSafeRoute(const WorldPoint& start, const WorldPoint& goal,
-                   int /*targetDestinationIndex*/, std::vector<WorldPoint>& result) {
+                   int /*targetDestinationIndex*/, double centralClearance,
+                   const std::vector<RouteObstacle>& obstacles,
+                   std::vector<WorldPoint>& result) {
     result.clear();
     const auto toGrid = [](double value) {
         const int index = static_cast<int>(std::lround((value - GRID_MIN) / GRID_STEP));
@@ -67,7 +59,7 @@ bool FindSafeRoute(const WorldPoint& start, const WorldPoint& goal,
     for (int gz = 0; gz < GRID_SIZE; ++gz) {
         for (int gx = 0; gx < GRID_SIZE; ++gx) {
             clearanceGrid[static_cast<std::size_t>(GridIndex(gx, gz))] =
-                ObstacleClearance(GridWorld(gx), GridWorld(gz));
+                ObstacleClearance(GridWorld(gx), GridWorld(gz), centralClearance, obstacles);
         }
     }
     const auto blocked = [&clearanceGrid](int gx, int gz) {
@@ -153,7 +145,8 @@ bool FindSafeRoute(const WorldPoint& start, const WorldPoint& goal,
         const int samples = std::max(1, static_cast<int>(std::ceil(length / 4.0)));
         for (int i = 1; i <= samples; ++i) {
             const double t = static_cast<double>(i) / samples;
-            if (ObstacleClearance(a.x + dx * t, a.z + dz * t) <= 0.0) return false;
+            if (ObstacleClearance(a.x + dx * t, a.z + dz * t,
+                                  centralClearance, obstacles) <= 0.0) return false;
         }
         return true;
     };
@@ -168,6 +161,22 @@ bool FindSafeRoute(const WorldPoint& start, const WorldPoint& goal,
         anchor = furthest;
     }
     return true;
+}
+
+bool FindSafeRoute(const WorldPoint& start, const WorldPoint& goal,
+                   int targetDestinationIndex, std::vector<WorldPoint>& result) {
+    std::vector<RouteObstacle> obstacles;
+    obstacles.reserve(static_cast<std::size_t>(activePlanetCount + activeMoonCount));
+    for (int i = 0; i < activePlanetCount; ++i) {
+        obstacles.push_back({PlanetWorldPosition(i),
+            planets[i].baseSize + SHIP_CLEARANCE + SAFETY_MARGIN});
+    }
+    for (int i = 0; i < activeMoonCount; ++i) {
+        obstacles.push_back({MoonWorldPosition(i),
+            moons[i].baseSize + SHIP_CLEARANCE + SAFETY_MARGIN});
+    }
+    return FindSafeRoute(start, goal, targetDestinationIndex,
+                         currentSystem.centralClearance, obstacles, result);
 }
 
 std::vector<WorldPoint> SmoothPathForDisplay(const std::vector<WorldPoint>& path,

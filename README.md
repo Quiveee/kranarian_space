@@ -46,12 +46,17 @@ SDL2_image has been removed; no extra image, OBJ or audio development package is
 - Existing navigation, combat, score, save, diagnostics, menu and mod systems are retained.
 - Orbital time is independent from ship flight: `1.0x` keeps celestial motion at the calm former 0.06x pace;
   `T` switches to `5.0x (ORBITS)` while holding the player ship in place.
-- Active forward radar can lock/cycle enemy ships and moons. Guided `Kr-1E` and `Kr-1B`
+- Active Tactical Radar is a one-time 10-coin unlock in U → Sensors & Economy. Until purchased,
+  radar scanning and missile target locks remain offline. Once unlocked, middle-click selects the
+  cursor-nearest enemy or moon, while R activates/cycles radar contacts. Guided `Kr-1E` and `Kr-1B`
   missiles use obstacle-aware guidance, show their tracking telemetry and reload over time.
-- Balanced `1.0` flight uses a 320-unit/s cruise speed and a 2.2-rad/s base turn rate; Advanced Settings
-  multiplier values default to `1.0` and accept `0.01`–`100.0`. Enemy-lock alignment only rotates
-  the ship while fully stopped; it never overrides active navigation or manual steering. Kr-1E flies
-  at 2.5x cruise speed and Kr-1B at 1.3x cruise speed, tracking current engine/settings upgrades.
+- Destination A* pathfinding, Dubins initial-heading alignment and safe spline smoothing run on a
+  managed worker thread using an immutable snapshot of ship and celestial-body data. A new route
+  displays a five-second orbital-trajectory progress bar before autopilot starts.
+- Balanced `1.0` flight uses a 128-unit/s cruise speed (the former 0.4x feel), a 2.2-rad/s base turn rate
+  and a 2.2-rad/s close-orbit angular rate; Advanced Settings thrust defaults to `1.0`. Enemy-lock
+  alignment only rotates the ship while fully stopped; it never overrides active navigation or manual
+  steering. Kr-1E flies at 2.5x cruise speed and Kr-1B at 1.3x cruise speed, scaling with upgrades.
 - Advanced Settings numeric boxes accept decimal input; click a value, type, press Enter to save,
   or Esc to cancel.
 - The left-HUD sector radar draws live contacts, a target lock, and an obstacle-avoiding missile
@@ -223,8 +228,9 @@ build, so the included default music and effects are available without manual co
 | `U` | Coin Upgrade Shop |
 | `H` | Flight manual |
 | `O` | Toggle planetary/lunar orbital motion |
-| Middle-click | Activate radar and lock the nearest cursor contact, or cycle contacts in range |
-| `R` | Toggle active radar; press again to cycle targets |
+| Middle-click | After radar unlock, activate radar and lock the nearest cursor contact, or cycle contacts in range |
+| `R` | Unlock radar in U → Sensors & Economy (10 coins), then activate/cycle it |
+| `H` | Flight & Navigation / Radar & Missiles help tabs |
 | `Shift+R` | Switch radar off |
 | `Radar scope` | Green contacts and the selected missile's curved safe-route preview appear on the left HUD |
 | `Space` | Launch `Kr-1E` at an enemy lock or `Kr-1B` at a moon lock |
@@ -235,6 +241,7 @@ build, so the included default music and effects are available without manual co
 
 ## Save data and diagnostics
 
+Save format v6 adds the persistent Active Tactical Radar unlock; older v1–v5 saves load with the module locked.
 Progress saves score, coins, upgrade levels, missile-bay capacity/ammunition/reload timers, discovery flags and Journal entries in SDL's per-user data
 folder. Ship/camera position is reset on load. Every 30 seconds diagnostics append a summary
 to `diagnostics.log` and autosave progression.

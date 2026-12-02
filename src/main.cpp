@@ -6,6 +6,7 @@
 #include "solar_system/effects.h"
 #include "settings.h"
 #include "solar_system/upgrades.h"
+#include "solar_system/navigation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -99,6 +100,7 @@ int main(int, char**) {
     TextCache moonNameCaches[MOON_COUNT];
     TextCache journalCaches[JOURNAL_CACHE_COUNT];
 
+    InitializeNavigationWorker();
     bool running = true;
     Uint64 previousCounter = SDL_GetPerformanceCounter();
     const double frequency = static_cast<double>(SDL_GetPerformanceFrequency());
@@ -197,6 +199,11 @@ int main(int, char**) {
                     } else if (event.key.keysym.sym == SDLK_f) {
                         FirePlayerWeapon();
                     } else if (event.key.keysym.sym == SDLK_t) {
+                        if (routePathfindingActive) {
+                            CancelNavigationPathfinding();
+                            shipTarget = shipPosition;
+                            routeStatus = "Route calculation cancelled by orbital fast-forward";
+                        }
                         fastForwardOrbits = !fastForwardOrbits;
                         if (fastForwardOrbits) {
                             shipTurnRate = 0.0;
@@ -285,6 +292,8 @@ int main(int, char**) {
                         if (screenState != ScreenState::Playing) {
                             HandleMenuClick(mouse.x, mouse.y, renderW, renderH);
                         } else {
+                            if (showHelp && HandleHelpOverlayClick(mouse.x, mouse.y,
+                                                                  renderW, renderH)) break;
                             isDragging = true;
                             didDrag = false;
                             mouseDownPos = mouse;
@@ -294,6 +303,7 @@ int main(int, char**) {
                         }
                     } else if (event.button.button == SDL_BUTTON_RIGHT &&
                                screenState == ScreenState::Playing) {
+                        CancelNavigationPathfinding();
                         SelectEnemyTarget(-1); // Manual flight releases any combat lock.
                         focusedPlanet = -2; // Manual flight keeps the camera focused on the ship.
                         targetZoom = std::max(targetZoom, 2.8);
@@ -578,6 +588,7 @@ int main(int, char**) {
                 FirePlayerWeapon();
             UpdateShipBoost(deltaSeconds);
             UpdateUpgradeSystems(deltaSeconds);
+            UpdateNavigationPathfinding(deltaSeconds);
             shipCruiseSpeed = std::max(1.0, SHIP_MOVE_SPEED * engineSpeedMultiplier *
                 advancedSettings.shipThrustSpeedMultiplier);
             UpdateActiveRadar(deltaSeconds);
@@ -775,6 +786,7 @@ int main(int, char**) {
     SDL_ShowCursor(SDL_ENABLE);
     if (steeringWindowGrab) SDL_SetWindowGrab(window, SDL_FALSE);
     SDL_CaptureMouse(SDL_FALSE);
+    ShutdownNavigationWorker();
     if (hasActiveSession) SavePersistentProgress();
     DestroyTextCache(focusCache); DestroyTextCache(controlsCache);
     DestroyTextCache(pauseCache); DestroyTextCache(shipControlsCache);

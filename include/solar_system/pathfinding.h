@@ -2,7 +2,19 @@
 #define SOLAR_SYSTEM_PATHFINDING_H
 #include "state.h"
 namespace solar {
-// Weighted A* route search. The result is returned in world-space waypoints.
+struct RouteObstacle {
+    WorldPoint position;
+    double inflatedRadius;
+};
+
+// Weighted A* with a caller-owned, immutable obstacle snapshot. This overload
+// is safe to run on a worker thread and never reads live game state.
+bool FindSafeRoute(const WorldPoint& start, const WorldPoint& goal,
+                   int targetDestinationIndex, double centralClearance,
+                   const std::vector<RouteObstacle>& obstacles,
+                   std::vector<WorldPoint>& result);
+
+// Main-thread convenience overload that snapshots the active solar system.
 bool FindSafeRoute(const WorldPoint& start, const WorldPoint& goal,
                    int targetDestinationIndex, std::vector<WorldPoint>& result);
 // Chaikin corner-cutting for display only. The collision-safe A* waypoints are

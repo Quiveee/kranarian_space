@@ -25,6 +25,7 @@ std::string DisplaySettingsPath() {
 }
 
 void ResetWorldForFreshSession() {
+    CancelNavigationPathfinding();
     // Progress is kept by SaveGame/LoadGame; transient simulation state is rebuilt.
     fastForwardOrbits = false;
     orbitMotionEnabled = true;
@@ -84,7 +85,7 @@ bool LoadDisplaySettings() {
 bool SaveGame() {
     std::ofstream out(SavePath().c_str(), std::ios::out | std::ios::trunc);
     if (!out) return false;
-    out << "SOLAR_SYSTEM_SAVE 5\n" << score << '\n' << coins << '\n';
+    out << "SOLAR_SYSTEM_SAVE 6\n" << score << '\n' << coins << '\n';
     out << engineUpgradeLevel << ' ' << weaponUpgradeLevel << ' '
         << laserUpgradeLevel << ' ' << targetLockUpgradeLevel << '\n';
     out << vectoredThrusterUpgradeLevel << ' ' << reinforcedHullUpgradeLevel << ' '
@@ -95,6 +96,7 @@ bool SaveGame() {
     out << kr1ERackUpgradeLevel << ' ' << kr1BBombBayUpgradeLevel << ' '
         << kr1EAmmo << ' ' << kr1BAmmo << ' '
         << kr1EReloadTimer << ' ' << kr1BReloadTimer << '\n';
+    out << (radarUnlocked ? 1 : 0) << '\n';
     for (int i = 0; i < DISCOVERY_COUNT; ++i) out << (rewardClaimed[i] ? '1' : '0');
     out << '\n' << journalEntries.size() << '\n';
     for (const std::string& entry : journalEntries) {
@@ -114,7 +116,7 @@ bool LoadGame() {
     int loadedScore = 0;
     int loadedCoins = 0;
     if (!(in >> magic >> version) || magic != "SOLAR_SYSTEM_SAVE" ||
-        version < 1 || version > 5) return false;
+        version < 1 || version > 6) return false;
     if (!(in >> loadedScore >> loadedCoins)) return false;
     int loadedEngine = 0, loadedWeapon = 0, loadedLaser = 0, loadedScanner = 0;
     int loadedVectored = 0, loadedHullUpgrade = 0, loadedShieldUpgrade = 0;
@@ -122,6 +124,7 @@ bool LoadGame() {
     int loadedHull = 3, loadedPendingWarp = 0;
     int loadedLegacyMissileBay = 0, loadedERack = 0, loadedBBay = 0;
     int loadedEAmmo = 1, loadedBAmmo = 1;
+    int loadedRadarUnlocked = 0;
     double loadedShield = 0.0, loadedShieldDelay = 0.0, loadedWarpTime = 0.0;
     double loadedEReload = 0.0, loadedBReload = 0.0;
     if (version >= 2 &&
@@ -137,6 +140,7 @@ bool LoadGame() {
     if (version >= 5 &&
         !(in >> loadedERack >> loadedBBay >> loadedEAmmo >> loadedBAmmo
              >> loadedEReload >> loadedBReload)) return false;
+    if (version >= 6 && !(in >> loadedRadarUnlocked)) return false;
     std::string flags;
     if (!(in >> flags) || flags.size() != DISCOVERY_COUNT) return false;
     std::size_t count = 0;
@@ -172,6 +176,7 @@ bool LoadGame() {
     kr1BAmmo = version >= 4 ? std::max(0, std::min(kr1BMaxAmmo, loadedBAmmo)) : kr1BMaxAmmo;
     kr1EReloadTimer = version >= 4 ? std::max(0.0, std::min(8.0, loadedEReload)) : 0.0;
     kr1BReloadTimer = version >= 4 ? std::max(0.0, std::min(8.0, loadedBReload)) : 0.0;
+    radarUnlocked = version >= 6 && loadedRadarUnlocked != 0;
     for (int i = 0; i < DISCOVERY_COUNT; ++i) rewardClaimed[i] = flags[static_cast<std::size_t>(i)] == '1';
     journalEntries.swap(loadedJournal);
     hasSavedGame = true;
@@ -188,6 +193,8 @@ bool LoadGame() {
 }
 
 void StartNewGame() {
+    CancelNavigationPathfinding();
+    radarUnlocked = false;
     score = 0;
     coins = 0;
     engineUpgradeLevel = weaponUpgradeLevel = laserUpgradeLevel = targetLockUpgradeLevel = 0;

@@ -671,6 +671,13 @@ double MissileReloadDuration(MissileVariant variant) {
 
 void ToggleActiveRadar(bool forceOff) {
     if (screenState != ScreenState::Playing || isPaused) return;
+    if (!radarUnlocked) {
+        radarActive = false;
+        radarLockedType = RadarTargetType::None;
+        radarLockedIndex = -1;
+        routeStatus = "Radar offline — purchase Active Tactical Radar in Upgrade Shop [U] (10 coins)";
+        return;
+    }
     if (forceOff) {
         radarActive = false;
         radarLockedType = RadarTargetType::None;
@@ -689,6 +696,13 @@ void ToggleActiveRadar(bool forceOff) {
 
 void LockRadarTargetAtCursor(int screenX, int screenY) {
     if (screenState != ScreenState::Playing || isPaused || shipHealth <= 0) return;
+    if (!radarUnlocked) {
+        radarActive = false;
+        radarLockedType = RadarTargetType::None;
+        radarLockedIndex = -1;
+        routeStatus = "Radar offline — purchase Active Tactical Radar in Upgrade Shop [U] (10 coins)";
+        return;
+    }
     if (!radarActive) {
         radarActive = true;
         radarSweepAngle = -PI / 3.0;
@@ -742,6 +756,12 @@ void LockRadarTargetAtCursor(int screenX, int screenY) {
 }
 
 void UpdateActiveRadar(double realDeltaSeconds) {
+    if (!radarUnlocked) {
+        radarActive = false;
+        radarLockedType = RadarTargetType::None;
+        radarLockedIndex = -1;
+        return;
+    }
     if (!radarActive || screenState != ScreenState::Playing || isPaused) return;
     radarSweepAngle += 2.4 * realDeltaSeconds;
     if (radarSweepAngle > PI / 3.0) radarSweepAngle = -PI / 3.0;

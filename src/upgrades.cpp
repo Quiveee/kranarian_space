@@ -36,7 +36,9 @@ const std::vector<UpgradeShopItem> kItems = {
     {"B1", "KR-1B BOMB BAY", "+1 Kr-1B moon-strike bomb slot (maximum 4)",
      UpgradeShopCategory::WeaponsDefense, 8, false},
     {"RS", "MISSILE RESTOCK", "Instantly refills all Kr-1E and Kr-1B ammunition",
-     UpgradeShopCategory::Consumables, 5, true}
+     UpgradeShopCategory::Consumables, 5, true},
+    {"AR", "ACTIVE TACTICAL RADAR SYSTEM", "Unlocks radar sweep, target lock and missile telemetry",
+     UpgradeShopCategory::SensorsEconomy, 10, false}
 };
 
 int ClampLevel(int level) {
@@ -62,6 +64,7 @@ int UpgradeShopItemLevel(int index) {
         case 8: return ClampLevel(targetLockUpgradeLevel);
         case 11: return std::max(0, std::min(3, kr1ERackUpgradeLevel));
         case 12: return std::max(0, std::min(3, kr1BBombBayUpgradeLevel));
+        case 14: return radarUnlocked ? 1 : 0;
         default: return -1;
     }
 }
@@ -71,7 +74,7 @@ int UpgradeShopItemCost(int index) {
     const UpgradeShopItem& item = kItems[static_cast<std::size_t>(index)];
     if (item.consumable) return item.baseCost;
     const int level = UpgradeShopItemLevel(index);
-    const int maximumLevel = (index == 11 || index == 12) ? 3 : 5;
+    const int maximumLevel = (index == 11 || index == 12) ? 3 : (index == 14 ? 1 : 5);
     if (level < 0 || level >= maximumLevel) return 0;
     const int nextLevel = level + 1;
     return item.baseCost * nextLevel * nextLevel;
@@ -186,7 +189,8 @@ bool PurchaseUpgradeShopItem(int index, std::string& result) {
             return false;
         }
     } else {
-        const int maximumLevel = (index == 11 || index == 12) ? 3 : 5;
+        const int maximumLevel = (index == 11 || index == 12) ? 3
+            : (index == 14 ? 1 : 5);
         if (UpgradeShopItemLevel(index) >= maximumLevel) {
             result = "This module is already at maximum tier";
             return false;
@@ -285,6 +289,13 @@ bool PurchaseUpgradeShopItem(int index, std::string& result) {
             kr1EReloadTimer = 0.0;
             kr1BReloadTimer = 0.0;
             result = "Missile Restock complete: both bays at full capacity";
+            break;
+        case 14:
+            radarUnlocked = true;
+            radarActive = false;
+            radarLockedType = RadarTargetType::None;
+            radarLockedIndex = -1;
+            result = "Active Tactical Radar unlocked. Press R or middle-click to scan";
             break;
         default:
             result = "Purchase unavailable";

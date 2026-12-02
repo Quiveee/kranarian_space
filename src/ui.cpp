@@ -6,6 +6,8 @@
 #include "solar_system/mod_manager.h"
 #include "settings.h"
 #include "solar_system/upgrades.h"
+#include "solar_system/navigation.h"
+#include "solar_system/navigation.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -39,6 +41,7 @@ namespace {
     int upgradeShopLastHeight = 600;
     int menuMouseX = -1;
     int menuMouseY = -1;
+    int helpActiveTab = 0;
     ScreenState modsReturnScreen = ScreenState::MainMenu;
     int modListPage = 0;
 }
@@ -134,6 +137,7 @@ void UpdatePlanetScreenPositions(int width, int height) {
 }
 
 void HandleClick(int clickX, int clickY, int renderWidth, int renderHeight) {
+    CancelNavigationPathfinding();
     cameraFollowShip = false;
     SelectEnemyTarget(-1); // Clicks never choose enemies; auto-lock owns enemy targeting.
 
@@ -829,8 +833,8 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
     }
 
     if (showHelp) {
-        const int panelWidth = std::min(720, std::max(280, width - 40));
-        const int panelHeight = std::min(390, std::max(300, height - 40));
+        const int panelWidth = std::min(760, std::max(300, width - 40));
+        const int panelHeight = std::min(440, std::max(360, height - 40));
         SDL_Rect panel = {(width - panelWidth) / 2, (height - panelHeight) / 2,
                           panelWidth, panelHeight};
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
@@ -844,33 +848,98 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
 
         const int tx = panel.x + 28;
-        int ty = panel.y + 22;
+        int ty = panel.y + 20;
         DrawTextCached(renderer, font, helpCaches[0], "SOLAR SYSTEM // FLIGHT MANUAL",
                        {130, 216, 255, 255}, tx, ty);
-        ty += 42;
-        const char* helpLines[11] = {
-            "MISSION: explore planets and moons, earn discoveries, intercept intruders.",
-            "CLICK a planet, moon or Sun: plot a safe A* route automatically.",
-            "The route updates once per second while the target body moves.",
-            "T: switch to 5.0x orbital fast-forward; your ship stays fixed until T, steering or a new destination.",
-            "RIGHT-DRAG: steer in 1.0x flight. R: radar lock/cycle; Shift+R: radar off. Space launches the locked missile.",
-            "X: repair. B: boost (10s cooldown). Kr-1E targets ships; Kr-1B strikes moon surfaces.",
-            "First research: +10 score and +3 coins for every star, planet or moon.",
-            "Each cosmic object pays once. Planet impact -1 HP; Sun hit destroys ship.",
-            "Camera follows the ship during travel, then orbits the selected planet or Sun.",
-            "Three enemies patrol the meteor belt, detect you nearby, and respawn after 15-30s.",
-            "J: Journal | G: System selector | O: orbits | T: 5x orbits | Esc: pause | H: close."
-        };
-        for (int i = 0; i < 11; ++i) {
-            DrawTextCached(renderer, font, helpCaches[i + 1], helpLines[i],
-                (i == 0) ? SDL_Color{255, 218, 125, 255} : SDL_Color{205, 219, 238, 255},
-                tx, ty);
-            ty += 25;
+        ty += 36;
+
+        const SDL_Rect flightTab = {tx, ty, 205, 30};
+        const SDL_Rect radarTab = {tx + 213, ty, 205, 30};
+        const SDL_Rect tabs[2] = {flightTab, radarTab};
+        const char* tabLabels[2] = {"FLIGHT & NAVIGATION", "RADAR & MISSILES"};
+        for (int tab = 0; tab < 2; ++tab) {
+            const bool selected = helpActiveTab == tab;
+            SDL_SetRenderDrawColor(renderer, selected ? 31 : 11,
+                selected ? 82 : 34, selected ? 124 : 58, 245);
+            SDL_RenderFillRect(renderer, &tabs[tab]);
+            SDL_SetRenderDrawColor(renderer, selected ? 119 : 67,
+                selected ? 208 : 139, selected ? 255 : 190, 245);
+            SDL_RenderDrawRect(renderer, &tabs[tab]);
+            DrawMenuText(renderer, font, tabLabels[tab],
+                tabs[tab].x + tabs[tab].w / 2, tabs[tab].y + 7,
+                selected ? SDL_Color{234, 247, 255, 255}
+                         : SDL_Color{154, 186, 213, 255});
+        }
+        ty += 43;
+
+        if (helpActiveTab == 0) {
+            const char* helpLines[11] = {
+                "MISSION: explore planets and moons, earn discoveries, intercept intruders.",
+                "CLICK a planet, moon or Sun: request an obstacle-avoiding orbital route.",
+                "New routes are calculated in the background before autopilot engages.",
+                "T: switch to 5.0x orbital fast-forward; ship flight remains controlled separately.",
+                "RIGHT-DRAG: steer the ship manually. P: toggle autopilot to the selected destination.",
+                "X: repair. B: boost (10s cooldown). F: fire the forward cannon.",
+                "First research rewards +10 score and +3 coins for each cosmic destination.",
+                "Each cosmic object pays once. Planet impact damages hull; a Sun impact is lethal.",
+                "Camera follows the ship during travel, then orbits the selected body on arrival.",
+                "Three enemies patrol the meteor belt, detect you nearby, and respawn after 15-30s.",
+                "J: Journal | G: System selector | O: orbital motion | Esc: pause | H: close."
+            };
+            for (int i = 0; i < 11; ++i) {
+                DrawTextCached(renderer, font, helpCaches[i + 1], helpLines[i],
+                    (i == 0) ? SDL_Color{255, 218, 125, 255}
+                             : SDL_Color{205, 219, 238, 255}, tx, ty);
+                ty += 25;
+            }
+        } else {
+            const char* radarLines[8] = {
+                "1. UNLOCK: press U and open SENSORS & ECONOMY.",
+                "Buy ACTIVE TACTICAL RADAR SYSTEM for 10 coins (one-time unlock).",
+                "2. SCAN: press R to activate the forward radar sweep.",
+                "3. LOCK / SWITCH: middle-click a contact, or press R to cycle contacts.",
+                "4. SCOPE: the green left-HUD sector shows enemy ships and moons in range.",
+                "The curved green path previews the obstacle-avoiding missile route.",
+                "SPACE: Kr-1E targets locked enemy ships; Kr-1B targets locked moons.",
+                "Range and closure readouts identify the current target and relative motion."
+            };
+            for (int i = 0; i < 8; ++i) {
+                DrawTextCached(renderer, font, helpCaches[i + 1], radarLines[i],
+                    i == 0 ? SDL_Color{255, 218, 125, 255}
+                           : SDL_Color{205, 219, 238, 255}, tx, ty);
+                ty += 33;
+            }
         }
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
         SDL_SetRenderDrawColor(renderer, 95, 184, 239, 200);
         SDL_RenderDrawLine(renderer, tx, panel.y + panelHeight - 35,
                            panel.x + panelWidth - 28, panel.y + panelHeight - 35);
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
+    }
+
+    if (routePathfindingActive) {
+        const int barWidth = std::min(460, std::max(240, width - 80));
+        const int barHeight = 12;
+        const int barX = (width - barWidth) / 2;
+        const int barY = height - 112;
+        const int percent = static_cast<int>(std::lround(
+            std::max(0.0, std::min(1.0, routePathfindingProgress)) * 100.0));
+        DrawMenuText(renderer, font,
+            "Computing orbital trajectory... " + std::to_string(percent) + "%",
+            width / 2, barY - 24, {170, 222, 255, 255});
+        SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+        SDL_Rect glow = {barX - 4, barY - 4, barWidth + 8, barHeight + 8};
+        SDL_SetRenderDrawColor(renderer, 38, 157, 233, 56);
+        SDL_RenderFillRect(renderer, &glow);
+        SDL_Rect track = {barX, barY, barWidth, barHeight};
+        SDL_SetRenderDrawColor(renderer, 12, 31, 51, 245);
+        SDL_RenderFillRect(renderer, &track);
+        SDL_Rect fill = {barX, barY, static_cast<int>(barWidth *
+            std::max(0.0, std::min(1.0, routePathfindingProgress))), barHeight};
+        SDL_SetRenderDrawColor(renderer, 74, 196, 255, 245);
+        SDL_RenderFillRect(renderer, &fill);
+        SDL_SetRenderDrawColor(renderer, 149, 220, 255, 235);
+        SDL_RenderDrawRect(renderer, &track);
         SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);
     }
 
@@ -1510,6 +1579,7 @@ void WarpFromOverlay(std::uint64_t seed) {
 }
 void BeginGalaxyWarp(std::uint64_t seed,int nodeIndex) {
     if(!seedOverlayOpen||galaxyTransition==GalaxyTransitionState::Leaving) return;
+    CancelNavigationPathfinding();
     pendingGalaxySeed=seed;
     pendingGalaxyNode=nodeIndex;
     galaxyCancelTransition=false;
@@ -1961,6 +2031,7 @@ const char* UpgradeCategoryLabel(int category, bool compact) {
 }
 
 std::string UpgradeShopTierLabel(int index) {
+    if (index == 14) return radarUnlocked ? "UNLOCKED" : "LOCKED";
     const int level = UpgradeShopItemLevel(index);
     if (level < 0) return "SINGLE-USE";
     const int maximum = (index == 11 || index == 12) ? 3 : 5;
@@ -1968,6 +2039,7 @@ std::string UpgradeShopTierLabel(int index) {
 }
 
 std::string UpgradeShopButtonLabel(int index) {
+    if (index == 14) return radarUnlocked ? "UNLOCKED" : "UNLOCK";
     if (index == 9) return shipHealth < shipMaxHealth ? "USE" : "HULL FULL";
     if (index == 10) {
         if (warpCellPendingActivation) return "QUEUED";
@@ -1977,15 +2049,18 @@ std::string UpgradeShopButtonLabel(int index) {
     if (index == 13)
         return (kr1EAmmo < kr1EMaxAmmo || kr1BAmmo < kr1BMaxAmmo)
             ? "RESTOCK" : "BAYS FULL";
-    const int maxLevel = (index == 11 || index == 12) ? 3 : 5;
+    const int maxLevel = (index == 11 || index == 12) ? 3
+        : (index == 14 ? 1 : 5);
     return UpgradeShopItemLevel(index) >= maxLevel ? "MAXED" : "BUY";
 }
 
 bool UpgradeShopButtonEnabled(int index) {
+    if (index == 14) return !radarUnlocked;
     if (index == 9) return shipHealth < shipMaxHealth;
     if (index == 10) return !warpCellPendingActivation && warpCellTime <= 0.0;
     if (index == 13) return kr1EAmmo < kr1EMaxAmmo || kr1BAmmo < kr1BMaxAmmo;
-    const int maxLevel = (index == 11 || index == 12) ? 3 : 5;
+    const int maxLevel = (index == 11 || index == 12) ? 3
+        : (index == 14 ? 1 : 5);
     return UpgradeShopItemLevel(index) >= 0 &&
            UpgradeShopItemLevel(index) < maxLevel;
 }
@@ -2020,9 +2095,11 @@ void DrawUpgradeShopCard(SDL_Renderer* renderer, TTF_Font* font,
 
     DrawMenuText(renderer, font, UpgradeShopTierLabel(itemIndex),
                  card.x + card.w - 205, card.y + 7, {255, 222, 160, 255});
-    const bool tierMaxed = (itemIndex == 11 || itemIndex == 12)
-        ? UpgradeShopItemLevel(itemIndex) >= 3
-        : UpgradeShopItemLevel(itemIndex) >= 5;
+    const bool tierMaxed = itemIndex == 14
+        ? radarUnlocked
+        : ((itemIndex == 11 || itemIndex == 12)
+            ? UpgradeShopItemLevel(itemIndex) >= 3
+            : UpgradeShopItemLevel(itemIndex) >= 5);
     const std::string cost = tierMaxed
         ? "MAX TIER"
         : "COST  " + std::to_string(UpgradeShopItemCost(itemIndex)) + " COINS";
@@ -2250,7 +2327,8 @@ bool HandleUpgradeShopClick(int x, int y, int width, int height) {
             upgradeShopStatus = itemIndex == 9 ? "Hull integrity is already full"
                 : (itemIndex == 10 ? "Warp Cell is already queued or active"
                    : (itemIndex == 13 ? "Both missile bays are already fully stocked"
-                                      : "This module is already at maximum tier"));
+                      : (itemIndex == 14 ? "Active Tactical Radar is already unlocked"
+                                         : "This module is already at maximum tier")));
             return true;
         }
 
@@ -2263,6 +2341,22 @@ bool HandleUpgradeShopClick(int x, int y, int width, int height) {
             upgradeShopStatus = result.empty() ? "Purchase unavailable" : result;
         }
         return true;
+    }
+    return true;
+}
+
+bool HandleHelpOverlayClick(int x, int y, int width, int height) {
+    if (!showHelp || screenState != ScreenState::Playing) return false;
+    const int panelWidth = std::min(760, std::max(300, width - 40));
+    const int panelHeight = std::min(440, std::max(360, height - 40));
+    const SDL_Rect panel = {(width - panelWidth) / 2, (height - panelHeight) / 2,
+                            panelWidth, panelHeight};
+    if (!InRect(panel, x, y)) return false;
+    const int tx = panel.x + 28;
+    const int tabY = panel.y + 20 + 36;
+    if (y >= tabY && y <= tabY + 30) {
+        if (x >= tx && x <= tx + 205) helpActiveTab = 0;
+        else if (x >= tx + 213 && x <= tx + 418) helpActiveTab = 1;
     }
     return true;
 }
@@ -2446,7 +2540,7 @@ void DrawGameMenu(SDL_Renderer* renderer, TTF_Font* font, int width, int height)
         DrawMenuButton(renderer,font,cx,cy,275,"BACK");
     }
     if (screenState == ScreenState::MainMenu || screenState == ScreenState::Paused)
-        DrawMenuText(renderer, font, "v10.2 Hotfix 2", 118, height - 28,
+        DrawMenuText(renderer, font, "v10.2 Hotfix 3", 118, height - 28,
                      {139, 188, 225, 255});
 
     if (advancedSettingsConfirmationOpen) {

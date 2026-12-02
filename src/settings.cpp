@@ -9,6 +9,7 @@
 namespace solar {
 
 AdvancedSettings::AdvancedSettings()
+    // The default 1.0 thrust multiplier now uses the former 0.4x cruise-speed feel.
     : shipTurnRateMultiplier(1.0),
       maxAutopilotPathCornerAngleDegrees(90.0),
       shipThrustSpeedMultiplier(1.0),

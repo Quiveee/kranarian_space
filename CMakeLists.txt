@@ -29,6 +29,7 @@ add_executable(solar_system
     src/mod_assets.cpp
     src/mod_manager.cpp
     src/navigation.cpp
+    src/navigation_worker.cpp
     src/pathfinding.cpp
     src/combat.cpp
     src/effects.cpp
@@ -39,6 +40,7 @@ add_executable(solar_system
     third_party/libs_impl.cpp
         include/solar_system/system_generator.h
         src/system_generator.cpp
+        include/solar_system/navigation_worker.h
 )
 
 target_include_directories(solar_system PRIVATE
