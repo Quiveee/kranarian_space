@@ -550,6 +550,8 @@ void AddMissileDetonation(const WorldPoint& position, double radius,
     effect.baseRadius = radius;
     effect.life = seismic ? 2.1 : 1.25;
     effect.maxLife = effect.life;
+    effect.fiery = !seismic;
+    effect.seismic = seismic;
     arrivalEffects.push_back(effect);
 }
 
