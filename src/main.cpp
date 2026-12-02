@@ -4,6 +4,7 @@
 #include "solar_system/system_generator.h"
 #include "solar_system/mod_manager.h"
 #include "settings.h"
+#include "solar_system/upgrades.h"
 
 #include <algorithm>
 #include <cmath>
@@ -223,6 +224,10 @@ int main(int, char**) {
                 case SDL_MOUSEWHEEL: {
                     int wheelY = event.wheel.y;
                     if (event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) wheelY = -wheelY;
+                    if (IsUpgradeShopOpen()) {
+                        HandleUpgradeShopWheel(wheelY);
+                        break;
+                    }
                     if (IsSystemOverlayOpen()) {
                         HandleGalaxyWheel(wheelY);
                         break;
@@ -526,6 +531,7 @@ int main(int, char**) {
             if (keyboardState != nullptr && keyboardState[SDL_SCANCODE_F])
                 FirePlayerWeapon();
             UpdateShipBoost(deltaSeconds);
+            UpdateUpgradeSystems(deltaSeconds);
             if (shipHealth > 0 && autopilotEnabled) UpdateAutopilotTarget(deltaSeconds);
 
             if (slowTimeEnabled && shipHealth > 0) {
@@ -533,9 +539,11 @@ int main(int, char**) {
                 const double dx = shipTarget.x - shipPosition.x;
                 const double dz = shipTarget.z - shipPosition.z;
                 const double distance = std::sqrt(dx * dx + dz * dz);
-                const double boostMultiplier = shipBoostTime > 0.0 ? SHIP_BOOST_MULTIPLIER : 1.0;
+                const double boostMultiplier = shipBoostTime > 0.0
+                    ? SHIP_BOOST_MULTIPLIER * ionBoostMultiplier : 1.0;
+                const double warpMultiplier = warpCellTime > 0.0 ? 2.5 : 1.0;
                 const double maxStep = SHIP_MOVE_SPEED * engineSpeedMultiplier *
-                                       advancedSettings.shipThrustSpeedMultiplier *
+                                       warpMultiplier * advancedSettings.shipThrustSpeedMultiplier *
                                        simulationDelta * boostMultiplier;
                 if (!orbitingDestination && distance > 0.001) {
                     const double desiredHeading = std::atan2(dz, dx);
@@ -548,7 +556,8 @@ int main(int, char**) {
                     if (std::abs(std::abs(headingError) - PI) < 1e-9)
                         headingError = shipTurnRate < 0.0 ? -PI : PI;
 
-                    const double turnMultiplier = advancedSettings.shipTurnRateMultiplier;
+                    const double turnMultiplier = advancedSettings.shipTurnRateMultiplier *
+                                                  shipTurnUpgradeMultiplier;
                     const double maxTurnRate = SHIP_MAX_TURN_RATE * turnMultiplier;
                     const double absHeadingError = std::abs(headingError);
                     const double desiredTurnRate = std::copysign(
