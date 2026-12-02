@@ -3,6 +3,7 @@
 #include "solar_system/mod_assets.h"
 #include "solar_system/system_generator.h"
 #include "solar_system/mod_manager.h"
+#include "solar_system/effects.h"
 #include "settings.h"
 #include "solar_system/upgrades.h"
 
@@ -45,6 +46,7 @@ int main(int, char**) {
     InitializeModManager();
     RenderAssets renderAssets;
     InitializeRenderAssets(renderer, renderAssets);
+    std::vector<double> meteorHitCooldowns(renderAssets.meteors.size(), 0.0);
     InitializeSystemGenerator(renderAssets);
     InitializeEnemyShips();
     InitializeAudio(); // Optional external files; procedural synth cues fill any missing assets.
@@ -503,9 +505,39 @@ int main(int, char**) {
         const double simulationDelta = deltaSeconds * timeScale;
         if (gameRunning) {
             sunRotationAngle = std::fmod(sunRotationAngle + 0.035 * simulationDelta, 2.0 * PI);
-            for (Meteor& meteor : renderAssets.meteors) {
+            for (std::size_t i = 0; i < renderAssets.meteors.size(); ++i) {
+                Meteor& meteor = renderAssets.meteors[i];
                 meteor.angle += meteor.orbitSpeed * simulationDelta;
                 meteor.spin += (0.05 + meteor.orbitSpeed) * simulationDelta;
+
+                meteorHitCooldowns[i] =
+                    std::max(0.0, meteorHitCooldowns[i] - deltaSeconds);
+                if (shipHealth <= 0 || meteorHitCooldowns[i] > 0.0) continue;
+
+                const double meteorX = meteor.radius * std::cos(meteor.angle);
+                const double meteorZ = meteor.radius * std::sin(meteor.angle);
+                const double dx = shipPosition.x - meteorX;
+                const double dy = 0.4 - meteor.height;
+                const double dz = shipPosition.z - meteorZ;
+                const double hitRadius = meteor.size + SHIP_HALF_LENGTH;
+                if (dx * dx + dy * dy + dz * dz <= hitRadius * hitRadius) {
+                    const int hullDamage = ApplyShipDamage(1);
+                    if (advancedSettings.sandboxGodMode)
+                        routeStatus = "SANDBOX GOD MODE: meteor impact ignored";
+                    else if (hullDamage == 0)
+                        routeStatus = "Deflector shield absorbed meteor impact";
+                    else
+                        routeStatus = shipHealth > 0
+                            ? "Meteor strike! Hull integrity reduced"
+                            : "Meteor strike destroyed the ship - press R";
+                    SpawnCollisionBurst(shipPosition.x, shipPosition.z);
+                    PlaySound(SoundEffect::Impact);
+                    meteorHitCooldowns[i] = 2.0;
+                    if (shipHealth <= 0) {
+                        autopilotEnabled = false;
+                        orbitingDestination = false;
+                    }
+                }
             }
             for (int i = 0; i < activePlanetCount; ++i) {
                 if (orbitMotionEnabled) {
