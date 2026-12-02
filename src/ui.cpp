@@ -571,7 +571,6 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
     DrawShipTrail(renderer, trail, width, height);
     DrawLaserProjectiles(renderer, playerProjectiles, enemyProjectiles, width, height);
     DrawGuidedMissiles(renderer, guidedMissiles, width, height);
-    DrawActiveRadarWorld(renderer, width, height);
     DrawWorldParticles(renderer, collisionParticles, width, height);
     DrawWorldArrivalEffects(renderer, arrivalEffects, width, height);
 
@@ -742,14 +741,6 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         "R: Radar Lock | Space: Launch Kr-1E / Kr-1B | X: Repair | T: 5x Orbits",
         {159, 219, 191, 255}, 15, std::max(15, height - 24));
 
-    const std::string radarLine = radarActive
-        ? std::string("RADAR LOCK: ") + RadarLockName() + "  |  " +
-            std::to_string(static_cast<int>(RadarLockedRange())) + " km  |  CLOSURE " +
-            std::to_string(static_cast<int>(RadarLockedClosureRate())) + " m/s  |  R: CYCLE"
-        : "RADAR OFF  |  R: ACQUIRE  |  SHIFT+R: OFF";
-    DrawTextCached(renderer, font, radarHudCache, radarLine,
-        radarActive ? SDL_Color{113, 240, 177, 255} : SDL_Color{125, 157, 178, 220},
-        15, 135);
     int missilesInFlight = 0;
     std::string missileTracking;
     for (const GuidedMissile& missile : guidedMissiles) {
@@ -779,6 +770,22 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         (missileTracking.empty() ? "" : "   |   " + missileTracking),
         {255, 204, 145, 255}, 15, 157);
 
+    const auto drawReloadBar = [&](int x, int y, int barWidth,
+                                   int ammo, int capacity, double timer) {
+        SDL_Rect background = {x, y, barWidth, 5};
+        SDL_SetRenderDrawColor(renderer, 20, 43, 38, 235);
+        SDL_RenderFillRect(renderer, &background);
+        const double progress = ammo >= capacity
+            ? 1.0 : Clamp01(1.0 - timer / 8.0);
+        SDL_Rect fill = {x, y, static_cast<int>(barWidth * progress), 5};
+        SDL_SetRenderDrawColor(renderer, 81, 227, 143, 245);
+        SDL_RenderFillRect(renderer, &fill);
+        SDL_SetRenderDrawColor(renderer, 94, 160, 119, 210);
+        SDL_RenderDrawRect(renderer, &background);
+    };
+    drawReloadBar(15, 181, 108, kr1EAmmo, kr1EMaxAmmo, kr1EReloadTimer);
+    drawReloadBar(139, 181, 108, kr1BAmmo, kr1BMaxAmmo, kr1BReloadTimer);
+
     const std::string boostText = shipBoostTime > 0.0
         ? std::string("BOOST ") + std::to_string(static_cast<int>(std::ceil(shipBoostTime))) + "s"
         : (shipBoostCooldown > 0.0
@@ -797,6 +804,8 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         std::to_string(static_cast<int>(std::ceil(shipShield))) + "/" +
         std::to_string(static_cast<int>(shipMaxShield));
     DrawTextCached(renderer, font, statusCache, statusText, hudColor, width - 15, 15, true);
+    if (screenState == ScreenState::Playing && !showHelp && !showJournal)
+        DrawRadarSectorScope(renderer, width, height);
 
     if (isPaused) {
         DrawTextCached(renderer, font, pauseCache, "[ PAUSED ]",
@@ -916,7 +925,8 @@ bool CommitAdvancedNumericEdit() {
     const int field = activeAdvancedNumericField;
     char* end = nullptr;
     const double value = std::strtod(advancedNumericBuffer.c_str(), &end);
-    if (!advancedNumericBuffer.empty() && end != nullptr && *end == '\\0' &&
+    if (!advancedNumericBuffer.empty() && end != nullptr &&
+        end == advancedNumericBuffer.c_str() + advancedNumericBuffer.size() &&
         std::isfinite(value) && value >= 0.0) {
         SetAdvancedSliderValue(field, value);
         SaveAdvancedSettings();
