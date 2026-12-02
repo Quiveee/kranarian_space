@@ -149,6 +149,7 @@ bool LoadGame() {
     shieldRegenDelaySeconds = version >= 3 ? std::max(0.0, std::min(3.0, loadedShieldDelay)) : 0.0;
     warpCellTime = version >= 3 ? std::max(0.0, std::min(15.0, loadedWarpTime)) : 0.0;
     warpCellPendingActivation = version >= 3 && loadedPendingWarp != 0;
+    if (warpCellTime > 0.0) slowTimeEnabled = true;
     routeStatus = "Progress loaded. Ship returned to its starting point";
     return true;
 }
