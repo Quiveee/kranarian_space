@@ -638,19 +638,13 @@ void DrawRadarSectorScope(SDL_Renderer* renderer, int width, int height) {
         return true;
     };
 
-    SDL_Rect backplate = {centerX - radius - 16, apexY - radius - 17,
-                          radius * 2 + 32, radius + 43};
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    SDL_SetRenderDrawColor(renderer, 3, 17, 19, 202);
-    SDL_RenderFillRect(renderer, &backplate);
-    SDL_SetRenderDrawColor(renderer, 46, 126, 89, 145);
-    SDL_RenderDrawRect(renderer, &backplate);
 
     // A softly filled 120-degree sector, with the ship at the lower apex.
     std::vector<SDL_Vertex> fan;
     fan.reserve(static_cast<std::size_t>(segments * 3));
-    const SDL_Color apexColor = {48, 220, 128, 28};
-    const SDL_Color arcColor = {34, 206, 118, 8};
+    const SDL_Color apexColor = {48, 220, 128, 48};
+    const SDL_Color arcColor = {34, 206, 118, 22};
     const Point apex = {centerX, apexY};
     for (int i = 0; i < segments; ++i) {
         const double a0 = -halfAngle + (2.0 * halfAngle * i) / segments;
