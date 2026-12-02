@@ -22,7 +22,7 @@ std::string DestinationName(int destinationIndex) {
 double PerspectiveFactor(double depth) {
     // Pinhole camera: zoom changes camera distance, not object shape.
     const double safeZoom = std::max(0.05, std::min(8.0, currentZoom));
-    const double denominator = 1.0 - depth * safeZoom / 1600.0;
+    const double denominator = 1.0 - depth * safeZoom / 4000.0;
     if (denominator <= 0.08) return 0.0;
     return 1.0 / denominator;
 }
@@ -45,7 +45,7 @@ ProjectedPoint ProjectWorld3DPrecise(const WorldPoint3& world,
     ProjectedPoint result;
     result.depth = cameraDepth;
     const double safeScale = std::max(0.05, std::min(8.0, scale));
-    const double denominator = 1.0 - cameraDepth * safeScale / 1600.0;
+    const double denominator = 1.0 - cameraDepth * safeScale / 4000.0;
     if (denominator <= 0.08) {
         result.x = std::numeric_limits<double>::quiet_NaN();
         result.y = std::numeric_limits<double>::quiet_NaN();
@@ -74,6 +74,8 @@ Point Project3D(double x, double y, double z, double yaw, double pitch,
         x, z, yaw, pitch, centerX, centerY, scale);
     focusOffsetY = savedFocusY;
     outDepth = projected.depth;
+    if (!std::isfinite(projected.x) || !std::isfinite(projected.y))
+        return {-10000, -10000};
     return {static_cast<int>(projected.x), static_cast<int>(projected.y)};
 }
 

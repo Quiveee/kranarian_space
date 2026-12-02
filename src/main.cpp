@@ -140,10 +140,7 @@ int main(int, char**) {
                             SDL_SetRelativeMouseMode(SDL_FALSE);
                             cameraRelativeMode = false;
                         }
-                        if (steeringWindowGrab) {
-                            SDL_SetWindowGrab(window, SDL_FALSE);
-                            steeringWindowGrab = false;
-                        }
+                        if (steeringWindowGrab) steeringWindowGrab = false;
                         SDL_CaptureMouse(SDL_FALSE);
                         if (screenState == ScreenState::Settings || screenState == ScreenState::Mods) {
                             CloseMenuScreen();
@@ -171,10 +168,7 @@ int main(int, char**) {
                             SDL_SetRelativeMouseMode(SDL_FALSE);
                             cameraRelativeMode = false;
                         }
-                        if (steeringWindowGrab) {
-                            SDL_SetWindowGrab(window, SDL_FALSE);
-                            steeringWindowGrab = false;
-                        }
+                        if (steeringWindowGrab) steeringWindowGrab = false;
                         SDL_CaptureMouse(SDL_FALSE);
                         isDragging = false;
                         isGuidingShip = false;
@@ -191,10 +185,7 @@ int main(int, char**) {
                             SDL_SetRelativeMouseMode(SDL_FALSE);
                             cameraRelativeMode = false;
                         }
-                        if (steeringWindowGrab) {
-                            SDL_SetWindowGrab(window, SDL_FALSE);
-                            steeringWindowGrab = false;
-                        }
+                        if (steeringWindowGrab) steeringWindowGrab = false;
                         SDL_CaptureMouse(SDL_FALSE);
                     } else if (event.key.keysym.sym == SDLK_c) {
                         cameraPitch = 0.42;
@@ -403,10 +394,7 @@ int main(int, char**) {
                         }
                     } else if (event.button.button == SDL_BUTTON_RIGHT) {
                         if (isGuidingShip) isGuidingShip = false;
-                        if (steeringWindowGrab) {
-                            SDL_SetWindowGrab(window, SDL_FALSE);
-                            steeringWindowGrab = false;
-                        }
+                        if (steeringWindowGrab) steeringWindowGrab = false;
                         if (!isDragging) SDL_CaptureMouse(SDL_FALSE);
                     }
                     break;
@@ -424,10 +412,7 @@ int main(int, char**) {
                             SDL_SetRelativeMouseMode(SDL_FALSE);
                             cameraRelativeMode = false;
                         }
-                        if (steeringWindowGrab) {
-                            SDL_SetWindowGrab(window, SDL_FALSE);
-                            steeringWindowGrab = false;
-                        }
+                        if (steeringWindowGrab) steeringWindowGrab = false;
                         SDL_CaptureMouse(SDL_FALSE);
                         SDL_SetWindowMouseGrab(window, SDL_FALSE);
                         SDL_SetWindowGrab(window, SDL_FALSE);

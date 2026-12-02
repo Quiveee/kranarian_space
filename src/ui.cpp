@@ -92,6 +92,12 @@ void UpdatePlanetScreenPositions(int width, int height) {
         const ProjectedPoint projection = ProjectWorldPrecise(
             body.x, body.z, cameraYaw, cameraPitch, centerX, centerY, currentZoom);
         const double depth = projection.depth;
+        if (!std::isfinite(projection.x) || !std::isfinite(projection.y)) {
+            planets[i].lastScreenPos = {-10000, -10000};
+            planets[i].lastScreenRadius = 0;
+            planets[i].lastDepth = depth;
+            continue;
+        }
         const Point point = {
             static_cast<int>(std::lround(projection.x)),
             static_cast<int>(std::lround(projection.y))
@@ -519,6 +525,7 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
             const ProjectedPoint p = ProjectWorldPrecise(
                 star.position.x, star.position.z, cameraYaw, cameraPitch,
                 centerX, centerY, currentZoom);
+            if (!std::isfinite(p.x) || !std::isfinite(p.y)) continue;
             const int radius = static_cast<int>(star.radius * currentZoom *
                                                 PerspectiveFactor(p.depth));
             drawDiscoveryBadge(static_cast<int>(std::lround(p.x)),
@@ -530,6 +537,7 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
         const WorldPoint body = PlanetWorldPosition(i);
         const ProjectedPoint p = ProjectWorldPrecise(
             body.x, body.z, cameraYaw, cameraPitch, centerX, centerY, currentZoom);
+        if (!std::isfinite(p.x) || !std::isfinite(p.y)) continue;
         const int radius = std::max(2, static_cast<int>(planets[i].baseSize *
             currentZoom * PerspectiveFactor(p.depth)));
         drawDiscoveryBadge(static_cast<int>(std::lround(p.x)),
@@ -543,6 +551,7 @@ void RenderScene(SDL_Renderer* renderer, TTF_Font* font,
             const WorldPoint body = MoonWorldPosition(i);
             const ProjectedPoint p = ProjectWorldPrecise(
                 body.x, body.z, cameraYaw, cameraPitch, centerX, centerY, currentZoom);
+            if (!std::isfinite(p.x) || !std::isfinite(p.y)) continue;
             const int radius = std::max(2, static_cast<int>(moons[i].baseSize *
                 currentZoom * PerspectiveFactor(p.depth)));
             drawDiscoveryBadge(static_cast<int>(std::lround(p.x)),

@@ -100,6 +100,8 @@ void DrawFilledQuad(SDL_Renderer* renderer, const Point corners[4], SDL_Color co
 Point WorldToScreenPoint(const WorldPoint& world, int width, int height) {
     const ProjectedPoint projected = ProjectWorldPrecise(
         world.x, world.z, cameraYaw, cameraPitch, width / 2, height / 2, currentZoom);
+    if (!std::isfinite(projected.x) || !std::isfinite(projected.y))
+        return {-10000, -10000};
     return {static_cast<int>(std::lround(projected.x)),
             static_cast<int>(std::lround(projected.y))};
 }
@@ -107,6 +109,8 @@ Point WorldToScreenPoint(const WorldPoint& world, int width, int height) {
 Point World3ToScreenPoint(const WorldPoint3& world, int width, int height) {
     const ProjectedPoint projected = ProjectWorld3DPrecise(
         world, cameraYaw, cameraPitch, width / 2, height / 2, currentZoom);
+    if (!std::isfinite(projected.x) || !std::isfinite(projected.y))
+        return {-10000, -10000};
     return {static_cast<int>(std::lround(projected.x)),
             static_cast<int>(std::lround(projected.y))};
 }
@@ -207,6 +211,7 @@ void DrawSpaceship(SDL_Renderer* renderer, SDL_Texture* glowTexture,
     const ProjectedPoint shipProjected = ProjectWorldPrecise(
         shipPosition.x, shipPosition.z, cameraYaw, cameraPitch,
         width / 2, height / 2, currentZoom);
+    if (!std::isfinite(shipProjected.x) || !std::isfinite(shipProjected.y)) return;
     const int centerX = static_cast<int>(std::lround(shipProjected.x));
     const int centerY = static_cast<int>(std::lround(shipProjected.y));
     const double perspective = PerspectiveFactor(shipProjected.depth);
