@@ -180,6 +180,11 @@ bool PurchaseUpgradeShopItem(int index, std::string& result) {
             result = "Warp Cell is already queued or active";
             return false;
         }
+        if (index == 13 && kr1EAmmo >= kr1EMaxAmmo &&
+            kr1BAmmo >= kr1BMaxAmmo) {
+            result = "Both missile bays are already fully stocked";
+            return false;
+        }
     } else {
         const int maximumLevel = (index == 11 || index == 12) ? 3 : 5;
         if (UpgradeShopItemLevel(index) >= maximumLevel) {
