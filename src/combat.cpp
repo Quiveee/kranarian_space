@@ -426,7 +426,8 @@ WorldPoint RadarTargetVelocity() {
         radarLockedIndex >= 0 && radarLockedIndex < activeMoonCount) {
         const Moon& moon = moons[radarLockedIndex];
         const Planet& parent = planets[moon.parentPlanet];
-        const double orbitalScale = fastForwardOrbits ? 5.0 : 1.0;
+        const double orbitalScale = ORBIT_BASE_TIME_SCALE *
+            (fastForwardOrbits ? 5.0 : 1.0);
         const double parentRate = parent.speed * 60.0 * orbitalScale;
         const double moonRate = moon.speed * 60.0 * orbitalScale;
         return {
