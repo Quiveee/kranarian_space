@@ -504,7 +504,8 @@ int main(int, char**) {
         // Orbital mechanics have their own clock. Ship systems always use
         // real deltaSeconds, except that 5x orbit mode intentionally holds
         // the player ship at its current world position.
-        const double orbitalDelta = deltaSeconds * (fastForwardOrbits ? 5.0 : 1.0);
+        const double orbitalDelta = deltaSeconds * ORBIT_BASE_TIME_SCALE *
+            (fastForwardOrbits ? 5.0 : 1.0);
         const double flightDelta = fastForwardOrbits ? 0.0 : deltaSeconds;
         if (gameRunning) {
             sunRotationAngle = std::fmod(sunRotationAngle + 0.035 * orbitalDelta, 2.0 * PI);
