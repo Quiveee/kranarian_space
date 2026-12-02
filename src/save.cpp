@@ -159,12 +159,14 @@ bool LoadGame() {
     deflectorShieldUpgradeLevel = std::max(0, std::min(5, loadedShieldUpgrade));
     quantumScannerUpgradeLevel = std::max(0, std::min(5, loadedQuantumScanner));
     bountyDiscoveryMagnetUpgradeLevel = std::max(0, std::min(5, loadedBountyMagnet));
+    // v4's shared bay started at 3 Kr-1E / 2 Kr-1B slots. Offset the
+    // old shared tier when migrating so existing capacity and ammo are kept.
     kr1ERackUpgradeLevel = version >= 5
         ? std::max(0, std::min(3, loadedERack))
-        : (version == 4 ? std::max(0, std::min(3, loadedLegacyMissileBay)) : 0);
+        : (version == 4 ? std::max(0, std::min(3, loadedLegacyMissileBay + 2)) : 0);
     kr1BBombBayUpgradeLevel = version >= 5
         ? std::max(0, std::min(3, loadedBBay))
-        : (version == 4 ? std::max(0, std::min(3, loadedLegacyMissileBay)) : 0);
+        : (version == 4 ? std::max(0, std::min(3, loadedLegacyMissileBay + 1)) : 0);
     ApplyUpgradeDerivedStats();
     kr1EAmmo = version >= 4 ? std::max(0, std::min(kr1EMaxAmmo, loadedEAmmo)) : kr1EMaxAmmo;
     kr1BAmmo = version >= 4 ? std::max(0, std::min(kr1BMaxAmmo, loadedBAmmo)) : kr1BMaxAmmo;
