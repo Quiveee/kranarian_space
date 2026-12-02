@@ -4,6 +4,7 @@
 #include "solar_system/audio.h"
 #include "solar_system/world.h"
 #include "solar_system/system_generator.h"
+#include "solar_system/upgrades.h"
 #include <algorithm>
 #include <cmath>
 
@@ -37,7 +38,7 @@ void SpawnEnemy(EnemyShip& enemy) {
     enemy.radius = 3.2;
     enemy.active = true;
     enemy.wobble = Random01() * 2.0 * PI;
-    enemy.hullIntegrity = 1;
+    enemy.hullIntegrity = 3.0;
     enemy.planetImpactIntegrity = ENEMY_PLANET_IMPACT_HP;
     enemy.respawnTimer = 0.0;
     enemy.planetHitCooldown = 0.0;
@@ -149,8 +150,10 @@ void FirePlayerWeapon() {
     Projectile projectile;
     projectile.position = {shipPosition.x + direction.x * (SHIP_HALF_LENGTH + 2.0),
                            shipPosition.z + direction.z * (SHIP_HALF_LENGTH + 2.0)};
-    projectile.velocity = {direction.x * LASER_PROJECTILE_SPEED,
-                           direction.z * LASER_PROJECTILE_SPEED};
+    projectile.velocity = {
+        direction.x * LASER_PROJECTILE_SPEED * laserProjectileSpeedMultiplier,
+        direction.z * LASER_PROJECTILE_SPEED * laserProjectileSpeedMultiplier
+    };
     projectile.life = laserProjectileLifetime * advancedSettings.weaponFireRateRangeMultiplier;
     projectile.maxLife = projectile.life;
     projectile.color = {70, 190, 255, 255};
@@ -268,15 +271,15 @@ void UpdateEnemyShips(double realDeltaSeconds, double simulationDelta) {
             const double dz = shipPosition.z - enemy.position.z;
             const double hitRadius = enemy.radius + SHIP_HALF_LENGTH + 2.0;
             if (dx * dx + dz * dz <= hitRadius * hitRadius) {
-                if (advancedSettings.sandboxGodMode) {
-                    shipHealth = 3;
+                const int hullDamage = ApplyShipDamage(1);
+                if (advancedSettings.sandboxGodMode)
                     routeStatus = "SANDBOX GOD MODE: ram damage ignored";
-                } else {
-                    shipHealth = std::max(0, shipHealth - 1);
+                else if (hullDamage == 0)
+                    routeStatus = "Deflector shield absorbed enemy ram";
+                else
                     routeStatus = shipHealth > 0
                         ? "Enemy rammed your ship! Hull integrity reduced"
                         : "Enemy impact destroyed the ship - press R";
-                }
                 enemy.shipContactCooldown = 2.0;
                 enemy.hasDetectedPlayer = false;
                 enemy.heading = std::atan2(-dz, -dx);
@@ -302,7 +305,7 @@ void UpdateProjectiles(double realDeltaSeconds, double simulationDelta) {
             const double dz = projectile.position.z - enemy.position.z;
             const double hitRadius = enemy.radius + 2.0;
             if (dx * dx + dz * dz <= hitRadius * hitRadius) {
-                --enemy.hullIntegrity;
+                enemy.hullIntegrity -= laserDamageMultiplier;
                 projectile.life = 0.0;
                 if (enemy.hullIntegrity <= 0) {
                     SpawnRewardBurst(enemy.position.x, enemy.position.z);
@@ -314,8 +317,10 @@ void UpdateProjectiles(double realDeltaSeconds, double simulationDelta) {
                     effect.maxLife = 1.2;
                     arrivalEffects.push_back(effect);
                     ++score;
-                    ++coins;
-                    routeStatus = "Intruder destroyed! +1 score, +1 coin";
+                    const int bountyCoins = 1 + bountyDiscoveryMagnetUpgradeLevel;
+                    coins += bountyCoins;
+                    routeStatus = "Intruder destroyed! +1 score, +" +
+                        std::to_string(bountyCoins) + " coins";
                     ScheduleEnemyRespawn(enemy);
                 }
                 break;
@@ -335,15 +340,15 @@ void UpdateProjectiles(double realDeltaSeconds, double simulationDelta) {
         const double hitRadius = SHIP_HALF_LENGTH + 2.4;
         if (dx * dx + dz * dz <= hitRadius * hitRadius) {
             projectile.life = 0.0;
-            if (advancedSettings.sandboxGodMode) {
-                shipHealth = 3;
+            const int hullDamage = ApplyShipDamage(1);
+            if (advancedSettings.sandboxGodMode)
                 routeStatus = "SANDBOX GOD MODE: laser damage ignored";
-            } else {
-                shipHealth = std::max(0, shipHealth - 1);
+            else if (hullDamage == 0)
+                routeStatus = "Deflector shield absorbed enemy laser";
+            else
                 routeStatus = shipHealth > 0
                     ? "Enemy laser hit! Hull integrity reduced"
                     : "Enemy laser destroyed the ship - press R";
-            }
             SpawnCollisionBurst(shipPosition.x, shipPosition.z);
             if (shipHealth <= 0) {
                 autopilotEnabled = false;
