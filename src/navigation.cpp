@@ -396,7 +396,7 @@ void RegisterImpact(int bodyId, double centerX, double centerZ, double radius) {
     if (bodyId == -1) {
         // The Sun remains lethal and bypasses the deflector shield.
         ApplyShipDamage(shipMaxHealth, true);
-        routeStatus = "The ship hit the Sun! Press R to repair";
+        routeStatus = "The ship hit the Sun! Press X to repair";
     } else {
         const int hullDamage = ApplyShipDamage(1);
         routeStatus = hullDamage == 0
@@ -954,6 +954,7 @@ void UpdateShipOrbit(double simulationDelta) {
     // parent planet's solar motion and, for moons, the moon's own motion.
     const double velocityX = (shipPosition.x - oldPosition.x) / std::max(1e-6, simulationDelta);
     const double velocityZ = (shipPosition.z - oldPosition.z) / std::max(1e-6, simulationDelta);
+    shipVelocity = {velocityX, velocityZ};
     if (velocityX * velocityX + velocityZ * velocityZ > 1e-5)
         shipHeading = std::atan2(velocityZ, velocityX);
 }
