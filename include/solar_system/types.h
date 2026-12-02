@@ -139,8 +139,8 @@ struct GuidedMissile {
     WorldPoint position = {0.0, 0.0};
     WorldPoint velocity = {0.0, 0.0};
     double heading = 0.0;
-    double speed = 680.0;
-    double maxTurnRate = 3.8;
+    double speed = 600.0;
+    double maxTurnRate = 16.0;
     double life = 14.0;
     double maxLife = 14.0;
     double replanElapsed = 0.0;
