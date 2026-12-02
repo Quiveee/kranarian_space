@@ -1483,6 +1483,33 @@ void DrawSystemOverlay(SDL_Renderer* renderer,TTF_Font* font,int width,int heigh
         }
     }
 
+    // Soft, offset nebula filaments add wispy structure between the dense
+    // dust lanes. They use the same 3D camera transform but are not clickable.
+    for(int arm=0;arm<4;++arm) {
+        for(int wisp=-1;wisp<=1;wisp+=2) {
+            bool havePrevious=false;
+            Point previous={0,0};
+            for(int step=0;step<=82;++step) {
+                const double radial=0.10+0.86*step/82.0;
+                const double angle=arm*(PI*0.5)+std::log(radial/0.055)*0.72+
+                                   wisp*(0.035+radial*0.012);
+                const double radius=radial+wisp*(0.012+radial*0.012);
+                const double heightOffset=std::sin(step*0.17+arm*1.3+wisp)*0.012;
+                const ProjectedPoint p=GalaxyProjectPoint(std::cos(angle)*radius,
+                    heightOffset,std::sin(angle)*radius,width,height,
+                    transitionScale,progress,leaving);
+                const Point point={static_cast<int>(std::lround(p.x)),
+                                   static_cast<int>(std::lround(p.y))};
+                const Uint8 wispAlpha=static_cast<Uint8>((18+((step+arm*7)%16))*
+                    (leaving?1.0-progress:1.0)*(alpha/255.0));
+                SDL_SetRenderDrawColor(renderer,119,145,209,wispAlpha);
+                if(havePrevious) SDL_RenderDrawLine(renderer,previous.x,previous.y,point.x,point.y);
+                previous=point;
+                havePrevious=true;
+            }
+        }
+    }
+
     // Layered gold-to-white bulge and bright central nucleus.
     DrawGalaxyCore(renderer,width,height,transitionScale,progress,leaving,alpha);
 
