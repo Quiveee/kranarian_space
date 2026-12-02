@@ -8,6 +8,8 @@
 #include "solar_system/upgrades.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <cstdio>
 #include <limits>
 #include <string>
 #include <vector>
@@ -898,7 +900,43 @@ namespace {
 int activeVolumeSlider = -1;
 int activeAdvancedSlider = -1;
 int advancedSettingsPage = 0;
+int activeAdvancedNumericField = -1;
+std::string advancedNumericBuffer;
 ScreenState settingsReturnScreen = ScreenState::MainMenu;
+
+void CancelAdvancedNumericEdit() {
+    if (activeAdvancedNumericField < 0) return;
+    activeAdvancedNumericField = -1;
+    advancedNumericBuffer.clear();
+    SDL_StopTextInput();
+}
+
+bool CommitAdvancedNumericEdit() {
+    if (activeAdvancedNumericField < 0) return false;
+    const int field = activeAdvancedNumericField;
+    char* end = nullptr;
+    const double value = std::strtod(advancedNumericBuffer.c_str(), &end);
+    if (!advancedNumericBuffer.empty() && end != nullptr && *end == '\\0' &&
+        std::isfinite(value) && value >= 0.0) {
+        SetAdvancedSliderValue(field, value);
+        SaveAdvancedSettings();
+    }
+    CancelAdvancedNumericEdit();
+    return true;
+}
+
+void BeginAdvancedNumericEdit(int field) {
+    CommitAdvancedNumericEdit();
+    activeAdvancedNumericField = field;
+    char buffer[48];
+    std::snprintf(buffer, sizeof(buffer), "%.8g", AdvancedSliderValue(field));
+    advancedNumericBuffer = buffer;
+    SDL_StartTextInput();
+}
+
+bool IsNumericAdvancedField(int index) {
+    return index == 0 || index == 1 || index == 2 || index == 3 || index == 5;
+}
 SDL_Rect MenuButtonRect(int cx, int cy, int yOffset) {
     SDL_Rect r = {cx - 150, cy + yOffset - 22, 300, 44};
     return r;
@@ -955,8 +993,7 @@ int VolumeFromMouse(int x, int width) {
 
 double AdvancedSliderMinimum(int index) {
     switch (index) {
-        case 0: case 2: case 3: case 5: return 0.5;
-        case 1: return 30.0;
+        case 0: case 1: case 2: case 3: case 5: return 0.01;
         case 4: return -1.20;
         default: return 0.0;
     }
@@ -964,10 +1001,8 @@ double AdvancedSliderMinimum(int index) {
 
 double AdvancedSliderMaximum(int index) {
     switch (index) {
-        case 0: case 2: case 3: return 5.0;
-        case 1: return 180.0;
+        case 0: case 1: case 2: case 3: case 5: return 100.0;
         case 4: return 1.20;
-        case 5: return 2.5;
         default: return 1.0;
     }
 }
@@ -1018,8 +1053,28 @@ void DrawAdvancedSlider(SDL_Renderer* renderer, TTF_Font* font, int cx, int cy,
     const double maximum = AdvancedSliderMaximum(index);
     const double value = AdvancedSliderValue(index);
     const double t = (value - minimum) / (maximum - minimum);
-    DrawMenuText(renderer, font, label + "  " + SettingNumber(value,decimals,suffix),
-                 cx, cy + rowOffset - 18, {220,235,249,255});
+    if (IsNumericAdvancedField(index)) {
+        DrawMenuText(renderer, font, label, cx - 56,
+                     cy + rowOffset - 18, {220,235,249,255});
+        const SDL_Rect valueBox = {cx + 104, cy + rowOffset - 25, 96, 28};
+        const bool editing = activeAdvancedNumericField == index;
+        SDL_SetRenderDrawColor(renderer, editing ? 23 : 12,
+                               editing ? 54 : 34, editing ? 68 : 54, 255);
+        SDL_RenderFillRect(renderer, &valueBox);
+        SDL_SetRenderDrawColor(renderer, editing ? 121 : 71,
+                               editing ? 238 : 160, editing ? 166 : 209, 255);
+        SDL_RenderDrawRect(renderer, &valueBox);
+        const std::string boxText = editing
+            ? advancedNumericBuffer + "_"
+            : SettingNumber(value, 2, "");
+        DrawMenuText(renderer, font, boxText,
+                     valueBox.x + valueBox.w / 2, valueBox.y + 5,
+                     editing ? SDL_Color{170,255,199,255}
+                             : SDL_Color{220,235,249,255});
+    } else {
+        DrawMenuText(renderer, font, label + "  " + SettingNumber(value,decimals,suffix),
+                     cx, cy + rowOffset - 18, {220,235,249,255});
+    }
     SDL_Rect track = {cx-150,cy+rowOffset+8,300,10};
     SDL_SetRenderDrawColor(renderer,35,53,76,255);
     SDL_RenderFillRect(renderer,&track);
