@@ -16,19 +16,19 @@ jobs:
 
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-cmake
-            mingw-w64-x86_64-ninja
-            mingw-w64-x86_64-SDL2
-            mingw-w64-x86_64-SDL2_image
-            mingw-w64-x86_64-SDL2_ttf
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-SDL2
+            mingw-w64-ucrt-x86_64-SDL2_image
+            mingw-w64-ucrt-x86_64-SDL2_ttf
 
       - name: Configure & Build Windows EXE
         run: |
-          cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-DNOMINMAX -DWIN32_LEAN_AND_MEAN"
           cmake --build build-win -j
 
       - name: Package Windows Zip With DLLs
@@ -36,7 +36,7 @@ jobs:
           mkdir -p dist/kranarian-space-win
           cp build-win/solar_system.exe README.md dist/kranarian-space-win/
           cp -r assets mods dist/kranarian-space-win/
-          ldd build-win/solar_system.exe | grep '/mingw64/bin/' | awk '{print $3}' | xargs -I{} cp -v {} dist/kranarian-space-win/
+          ldd build-win/solar_system.exe | grep '/ucrt64/bin/' | awk '{print $3}' | xargs -I{} cp -v {} dist/kranarian-space-win/
           cd dist && powershell -Command "Compress-Archive -Path kranarian-space-win -DestinationPath kranarian-space-v1.0-windows.zip -Force"
 
       - uses: actions/upload-artifact@v4
