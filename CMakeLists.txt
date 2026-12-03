@@ -13,6 +13,7 @@ foreach(required_header stb_image.h tiny_obj_loader.h miniaudio.h)
 endforeach()
 
 find_package(SDL2 2.0.18 CONFIG REQUIRED)
+find_package(SDL2_image CONFIG REQUIRED)
 find_package(SDL2_ttf CONFIG REQUIRED)
 find_package(Threads REQUIRED)
 
@@ -38,27 +39,69 @@ add_executable(solar_system
     src/save.cpp
     src/diagnostics.cpp
     third_party/libs_impl.cpp
-        include/solar_system/system_generator.h
-        src/system_generator.cpp
-        include/solar_system/navigation_worker.h
+    include/solar_system/system_generator.h
+    src/system_generator.cpp
+    include/solar_system/navigation_worker.h
 )
 
 target_include_directories(solar_system PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party
 )
-target_link_libraries(solar_system PRIVATE SDL2::SDL2 SDL2_ttf::SDL2_ttf Threads::Threads)
+
+# SDL2main must precede SDL2 on Windows so its WinMain entry point is pulled
+# from the static import library. SDL_MAIN_HANDLED is only used on platforms
+# that do not use SDL's Windows entry-point shim.
+if(WIN32)
+    if(NOT TARGET SDL2::SDL2main)
+        message(FATAL_ERROR
+            "SDL2::SDL2main was not provided by the SDL2 package. Install the SDL2 main library.")
+    endif()
+
+    target_compile_definitions(solar_system PRIVATE
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+        _USE_MATH_DEFINES
+    )
+
+    target_link_libraries(solar_system PRIVATE
+        SDL2::SDL2main
+        SDL2::SDL2
+        SDL2_image::SDL2_image
+        SDL2_ttf::SDL2_ttf
+        Threads::Threads
+        winmm
+        imm32
+        version
+        setupapi
+        hid
+        cfgmgr32
+        ole32
+        oleaut32
+        uuid
+        shell32
+        user32
+        gdi32
+        advapi32
+    )
+else()
+    target_compile_definitions(solar_system PRIVATE SDL_MAIN_HANDLED)
+
+    target_link_libraries(solar_system PRIVATE
+        SDL2::SDL2
+        SDL2_image::SDL2_image
+        SDL2_ttf::SDL2_ttf
+        Threads::Threads
+    )
+endif()
 
 if(UNIX AND NOT APPLE)
     target_link_libraries(solar_system PRIVATE pthread ${CMAKE_DL_LIBS} m)
-elseif(WIN32)
-    target_link_libraries(solar_system PRIVATE winmm ole32)
 elseif(APPLE)
     target_link_libraries(solar_system PRIVATE
         "-framework CoreAudio" "-framework AudioToolbox" "-framework CoreFoundation")
 endif()
 
-target_compile_definitions(solar_system PRIVATE SDL_MAIN_HANDLED)
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/assets DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/mods DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
 add_custom_command(TARGET solar_system POST_BUILD

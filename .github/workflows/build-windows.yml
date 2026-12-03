@@ -3,7 +3,8 @@ name: Build Windows Release
 on:
   workflow_dispatch:
   push:
-    branches: [v10.2-flight-radar-missiles, main]
+    branches:
+      - v10.2-flight-radar-missiles
 
 jobs:
   build-windows:
@@ -19,6 +20,7 @@ jobs:
           msystem: UCRT64
           update: true
           install: >-
+            wget
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
             mingw-w64-ucrt-x86_64-ninja
@@ -26,20 +28,69 @@ jobs:
             mingw-w64-ucrt-x86_64-SDL2_image
             mingw-w64-ucrt-x86_64-SDL2_ttf
 
-      - name: Configure & Build Windows EXE
-        run: |
-          cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-DNOMINMAX -DWIN32_LEAN_AND_MEAN"
-          cmake --build build-win -j
+      - name: Download single-header dependencies
+        run: bash third_party/download_deps.sh
 
-      - name: Package Windows Zip With DLLs
+      - name: Configure and build solar_system.exe
         run: |
-          mkdir -p dist/kranarian-space-win
-          cp build-win/solar_system.exe README.md dist/kranarian-space-win/
-          cp -r assets mods dist/kranarian-space-win/
-          ldd build-win/solar_system.exe | grep '/ucrt64/bin/' | awk '{print $3}' | xargs -I{} cp -v {} dist/kranarian-space-win/
-          cd dist && powershell -Command "Compress-Archive -Path kranarian-space-win -DestinationPath kranarian-space-v1.0-windows.zip -Force"
+          cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-win --target solar_system --parallel
+
+      - name: Bundle executable, runtime DLLs, assets, mods, and README
+        run: |
+          set -euo pipefail
+
+          stage="dist/kranarian-space-v1.0-windows"
+          mkdir -p "$stage"
+          cp build-win/solar_system.exe README.md "$stage/"
+          cp -r assets mods "$stage/"
+
+          # Resolve dependencies recursively so DLLs used by SDL and its
+          # transitive dependencies are bundled as well.
+          queue=(build-win/solar_system.exe)
+          declare -A inspected=()
+          while (("${#queue[@]}" > 0)); do
+            binary="${queue[0]}"
+            queue=("${queue[@]:1}")
+
+            if [[ -n "${inspected[$binary]:-}" ]]; then
+              continue
+            fi
+            inspected["$binary"]=1
+
+            dependency_list="$(ldd "$binary" 2>&1)"
+            if printf '%s\n' "$dependency_list" | grep -q "not found"; then
+              printf '%s\n' "$dependency_list"
+              echo "A required runtime dependency could not be resolved for $binary." >&2
+              exit 1
+            fi
+
+            while IFS= read -r dll; do
+              [[ "$dll" == /ucrt64/bin/*.dll ]] || continue
+              [[ -f "$dll" ]] || continue
+              cp -f "$dll" "$stage/"
+              queue+=("$dll")
+            done < <(
+              printf '%s\n' "$dependency_list" |
+                awk '
+                  $2 == "=>" && $3 ~ /^\/ucrt64\/bin\// { print $3 }
+                  $1 ~ /^\/ucrt64\/bin\/.*\.dll$/ { print $1 }
+                ' |
+                sort -u
+            )
+          done
+
+          # Keep the three requested SDL runtime libraries explicit in the
+          # release bundle (the executable links against all three).
+          for dll in SDL2.dll SDL2_image.dll SDL2_ttf.dll; do
+            test -f "/ucrt64/bin/$dll"
+            cp -f "/ucrt64/bin/$dll" "$stage/"
+          done
+
+          powershell.exe -NoProfile -Command "Compress-Archive -Path 'dist/kranarian-space-v1.0-windows/*' -DestinationPath 'dist/kranarian-space-v1.0-windows.zip' -Force"
 
       - uses: actions/upload-artifact@v4
         with:
           name: kranarian-space-v1.0-windows
           path: dist/kranarian-space-v1.0-windows.zip
+          if-no-files-found: error

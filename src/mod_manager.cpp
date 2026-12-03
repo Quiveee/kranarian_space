@@ -1,3 +1,12 @@
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#endif
+
 #include "solar_system/mod_manager.h"
 #include <algorithm>
 #include <fstream>
@@ -8,9 +17,6 @@
 #include <SDL.h>
 
 #ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
 #include <windows.h>
 #else
 #include <dirent.h>
@@ -185,4 +191,4 @@ bool ConsumeModAssetsReloadRequest() {
     gReloadRequested = false;
     return pending;
 }
-}
+} // namespace solar
