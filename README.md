@@ -22,8 +22,9 @@ wget -O third_party/miniaudio.h https://raw.githubusercontent.com/mackron/miniau
 
 Or run `bash third_party/download_deps.sh`.
 
-SDL2 and SDL2_ttf remain the existing window, renderer, input and font dependencies.
-SDL2_image has been removed; no extra image, OBJ or audio development package is needed.
+SDL2 and SDL2_ttf provide the window, renderer, input and font systems. SDL2_image is also
+required by the CMake build and Windows release package; texture decoding currently uses
+`stb_image` directly. No additional OBJ or audio development package is needed.
 
 ### Contextual camera
 
@@ -100,6 +101,7 @@ SDL2_image has been removed; no extra image, OBJ or audio development package is
 - CMake 3.16 or newer (optional for raw `g++` build)
 - The three upstream headers in `third_party/`
 - SDL2 2.0.18 or newer (`SDL_RenderGeometry` is used)
+- SDL2_image
 - SDL2_ttf
 - DejaVu Sans or another supported system font
 
@@ -112,7 +114,7 @@ Install the existing SDL window/font development libraries:
 
 ```bash
 sudo apt update
-sudo apt install build-essential cmake libsdl2-dev libsdl2-ttf-dev fonts-dejavu-core
+sudo apt install build-essential cmake libsdl2-dev libsdl2-image-dev libsdl2-ttf-dev fonts-dejavu-core
 ```
 
 Download the single-header dependencies:
@@ -140,30 +142,29 @@ g++ -std=c++11 -O2 -Wall -Wextra -Wpedantic -DSDL_MAIN_HANDLED \
   -Iinclude -Ithird_party $(sdl2-config --cflags) \
   src/*.cpp third_party/libs_impl.cpp \
   -o build/solar_system \
-  $(sdl2-config --libs) -lSDL2_ttf -lpthread -ldl -lm
+  $(sdl2-config --libs) -lSDL2_image -lSDL2_ttf -lpthread -ldl -lm
 ```
 
 `-lpthread -ldl -lm` are the requested miniaudio Linux link libraries. CMake supplies the
 same dependencies automatically.
 
-### Windows
+### Windows (MSYS2 UCRT64 / MinGW-w64)
 
-Install Visual Studio 2022 with the C++ workload, CMake, SDL2 and SDL2_ttf. Download the
-headers in PowerShell:
+Open the **MSYS2 UCRT64** terminal and install the compiler, build tools and SDL2 packages:
 
-```powershell
-New-Item -ItemType Directory -Force third_party
-Invoke-WebRequest https://raw.githubusercontent.com/nothings/stb/master/stb_image.h -OutFile third_party/stb_image.h
-Invoke-WebRequest https://raw.githubusercontent.com/tinyobjloader/tinyobjloader/release/tiny_obj_loader.h -OutFile third_party/tiny_obj_loader.h
-Invoke-WebRequest https://raw.githubusercontent.com/mackron/miniaudio/master/miniaudio.h -OutFile third_party/miniaudio.h
+```bash
+pacman -Syu
+pacman -S --needed wget mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake \\
+  mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-SDL2 \\
+  mingw-w64-ucrt-x86_64-SDL2_image mingw-w64-ucrt-x86_64-SDL2_ttf
+bash third_party/download_deps.sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target solar_system --parallel
 ```
 
-Then configure/build with your SDL2 CMake package paths available:
-
-```powershell
-cmake -S . -B build
-cmake --build build --config Release
-```
+The `solar_system.exe` executable and the `assets/` and `mods/` directories are copied into
+the build output. The GitHub Actions workflow also bundles the required UCRT64 runtime DLLs
+into a ZIP artifact when changes are pushed to `v10.2-flight-radar-missiles`.
 
 ### Mods: models, textures and add-ons
 
@@ -252,4 +253,4 @@ The source and build configuration use a single implementation TU for the three 
 libraries. The archive preparation environment has no GitHub network access and no SDL2
 headers/libraries, so the upstream header files could not be downloaded or linked here. The
 archive includes the exact `wget` commands and helper script, not placeholder library files.
-Run the download script before configuring CMake. SDL2 and SDL2_ttf remain required.
+Run the download script before configuring CMake. SDL2, SDL2_image and SDL2_ttf are required.
